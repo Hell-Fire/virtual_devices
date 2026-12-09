@@ -1,0 +1,170 @@
+# Open questions
+
+Every fact the simulator needs to act like the real OCTO (firmware 1021)
+that the sources do not give. Grouped by the cheapest way to answer it:
+
+- (a) reading only: status reports, settings and names reads, descriptor
+  reads, passive capture with usbmon, the kernel log;
+- (b) writing to the real OCTO;
+- (c) the Windows software in a VM;
+- (d) a power cut or bench hardware.
+
+Each row says why it matters for parity, what is known now, and the
+cheapest way to answer it. Evidence words and short forms are those of
+`wire.md` (P, B, A, F, D, `desc`, `in01`, `f03`, `f08`, `lsusb`) and
+`hosts.md`. Priority: **1** a host fails or behaves differently without it;
+**2** a value differs from the device; **3** an edge case no known host
+sends.
+
+## Rules for answering
+
+These come from `AGENTS.md` and Coldplate's `AGENTS.md`, "Devices".
+
+- Reading is always allowed. Any write needs the owner's word, a baseline
+  of settings and names first, and a byte-for-byte restore after.
+- Output 7 drives the pump (f08 slot 6 `Pump`; `in01` fan 7 at 929 rpm).
+  Never test on it, never touch its minimum.
+- Output 8 is the test output: an empty header (`in01` `0xD8`: 0 V, 0 rpm;
+  f03 `0x2AD` mode 0, preset 0). Channel 7 of the override packet is
+  output 8.
+- Software sensor 16 is unused in the dump (no channel names source 20).
+  Use it as a test source.
+- The Coldplate service feeds the pump's software sensors. Only the owner
+  stops or starts it. A test that sends `0x04` or `0x0C` packets while the
+  service runs fights it; stop it first or run inside it.
+- No firmware update, no factory reset, on the real OCTO or the simulator.
+- Alarms only where nothing depends on them; the signal output has nothing
+  connected (B:432).
+- Captures and anything with the real serial go in `local/`.
+
+## (a) Answerable by reading only
+
+| # | Question | Why it matters | Known now | Cheapest way | Prio |
+|---|---|---|---|---|---|
+| a1 | The 178 bytes of the MS OS 2.0 descriptor set | Windows reads it to choose interface 0's driver. Without it the Windows software may not reach the bulk endpoints: no software sensors, overrides or profile query | BOS announces it: vendor code 7, length 178 (seen, `lsusb`; `wire.md` 1.5). Content **open**. A WinUSB set with one `DeviceInterfaceGUIDs` fits 178 bytes exactly (**assumed**, length only) | One vendor IN control transfer `C0 07 00 00 07 00 B2 00` through usbfs on EP0 (device recipient: no interface claim needed). It is a descriptor read under MS OS 2.0 rules. Or (c1) | 1 |
+| a2 | Raw BOS bytes | Linux and Windows read 5 then 33 bytes and check them | Rebuilt from lsusb fields (decoded, `wire.md` 1.5) | GET_DESCRIPTOR `80 06 00 0F 00 00 21 00` through usbfs | 1 |
+| a3 | String 0: the LANGID list | Linux uses its first ID for every string; Windows asks for it | `0x0409` **assumed** (`wire.md` 1.4) | GET_DESCRIPTOR `80 06 00 03 00 00 FF 00` through usbfs | 1 |
+| a4 | Raw bytes of strings 1 to 5 (bLength, padding) | `HID_UNIQ`, Windows instance ID | Texts seen (`lsusb`, uevent); bytes rebuilt (`wire.md` 1.4) | GET_DESCRIPTOR string n, langid `0x0409`, wLength 255. Do not store string 3 in the repository | 2 |
+| a5 | Answer to string `0xEE` (MS OS 1.0) | Windows asks once per VID/PID/bcdDevice; a wrong answer can change driver choice | **open** (`hosts.md` 5.2 #7) | GET_DESCRIPTOR `80 06 EE 03 00 00 12 00` through usbfs | 2 |
+| a6 | Device qualifier: stall, or 10 bytes | Linux asks 3 times at every plug-in (`hosts.md` #7a); Windows may ask | lsusb printed none, so no valid answer (decoded). Stall **assumed** | Search the kernel log since boot for "not running at top speed" on the OCTO's port (none means no 10-byte answer). Then GET_DESCRIPTOR `80 06 00 06 00 00 0A 00` to tell stall from a short answer | 2 |
+| a7 | Other-speed configuration (type 7), GET_STATUS of interface and endpoint, GET_CONFIGURATION, GET_INTERFACE | Hosts may send them; a wrong stall can fail a call | **open** (`hosts.md` open points). Device GET_STATUS `00 00` seen (`lsusb`) | usbfs control reads with device recipient; interface 1 is held by usbhid, so its recipient requests need a passive capture instead (a20) | 3 |
+| a8 | GET_REPORT input `0x01` on EP0 | Windows `HidD_GetInputReport` and any hidraw `HIDIOCGINPUT` send it | **open** (`wire.md` 3) | `HIDIOCGINPUT(327)` on the hidraw node: answer or `EPIPE` | 2 |
+| a9 | GET_REPORT with wLength other than the report length; GET_REPORT of an undeclared ID (feature 1, 2, 4, input 3) | Hosts that size buffers wrongly; Coldplate's `dump` retries at the descriptor length | `min(wLength, length)` **assumed** (`wire.md` 3) | `HIDIOCGFEATURE` with 64, 1630, 1632, 4096 bytes for ID 3; with IDs 1, 2, 4. All are reads | 2 |
+| a10 | Two feature reads with no gap: does the device need 200 ms between control reports? | Decides whether the simulator may stall fast requests, as hosts were told (`CTRL_REPORT_DELAY`) | 150 ms read-back worked (measured, B:443). The kernel sends its save with no gap after a write (`hosts.md` 3.4) | Two `HIDIOCGFEATURE(1631)` back to back, then 50 in a row; count `EPIPE` | 2 |
+| a11 | `EPROTO` on feature requests right after interface 0 is released after a bulk packet | open-aqua reported it; a fault the simulator could offer | **reported** (P:432-441); never seen by Coldplate | `coldplatectl info` (query only), then `coldplatectl get` at once, 20 times | 3 |
+| a12 | Phase, period and jitter of status reports on `0x83`; drift against uptime `0x14` | Kernel `ENODATA` after 2 s; Coldplate samples on each report; the simulator's clock | About once a second, 3 in 3 s (seen, P:45, `probe`) | `coldplatectl probe` for 10 min with host timestamps, or a usbmon capture; compare report times with `0x14` | 2 |
+| a13 | Does a report wait or drop while no host polls `0x83`? Is the first report after opening fresh or stale? | usbredir and USB/IP hosts start polling late; Coldplate's 2.5 s "silent" check | **open** (`existing-fake.md` open points) | With `aquacomputer_d5next` unbound (host change only), open hidraw after 10 s idle; compare the first report's `0x14` with the clock | 3 |
+| a14 | Meaning of status `0x20`, `0x31..0x3C` (live bytes); `0x21..0x30` as fan currents in 0.5 mA | The simulator writes `0x21..0x30` from its fan currents and replays the rest, which stays static; a host may read them | Four reports differ (`wire.md` 5.4). Words at odd offsets fit; `0x21` + 2n halve to fan n's current in 30 of 32 slots (decoded hint) | Log 24 h of reports; correlate each word with temperature, rpm, supply, uptime, fan current. Compare with the firmware 1019 status report in the kernel repository's `re-docs/PROTOCOLS.md` (P:30) | 2 |
+| a15 | Status `0x01..0x02`, `0x09..0x0C`, `0x11..0x13`, `0x135`, `0x139`, `0x13D..0x140`, `0x141`, `0x143` (`0x2710`), `0x145` (`FF FF`) | Static now; may change with state | Constant in four reports (`wire.md` 5, 11) | Same 24 h log; also reports right after a restart and after a save | 3 |
+| a16 | Status `0x65..0x74`: software sensor units? | If they are units, a fed sensor with unit 3 shows `03` there | Zero in every report read (`wire.md` 5); the QUADRO keeps units at that place (Q:72, **assumed** candidate) | Read reports while the running service feeds software sensors with a non-zero unit (the pump's sensors). If none is fed, see b9 | 2 |
+| a17 | Operating seconds `0x1C` across a start: +1, +1201, or the partial 1200 s | The simulator counts it at each start | +1 per start modulo 1200 (decoded from three reports, `behaviour.md`) | Read `0x14`, `0x18`, `0x1C` just before a normal shutdown and just after the next boot (the computer cuts the 12 V, B:192-197) | 3 |
+| a18 | Current word rounding and the resolution behind power and torque | Fan words must match: power = floor(V × I) and torque fit 99 % (P:70) | `status-01` fan 1 torque 28 where the words give 27.97 (decoded, `behaviour.md`) | Fit 24 h of reports: try current rounded to nearest and power/torque from unrounded current | 3 |
+| a19 | Why output 7 reads 0 mA and 0 W with 800 to 929 rpm | The pump fan record | Seen in three reports (`in01`, `status-01`, `status-02`) | Ask the owner how the pump is powered (a separate supply would explain it) | 3 |
+| a20 | Linux at plug-in, on the real device: SET_IDLE answer, report descriptor wLength, device qualifier answer, string order | `hosts.md` 3 rests on kernel source; run 2 of `usbredir.md` used the old fake | **reported** from source; seen only against a probe | usbmon capture at a boot, or of `usbhid` unbind and bind on interface 1 (a host action that resends SET_IDLE and the report descriptor read) | 2 |
+| a21 | Control request latency: GET_REPORT 1631 submit to complete; settings write to status | Coldplate times out at 5 s; hosts may race | **open** (`hosts.md` open points) | Timestamps in the a20 or a12 capture | 3 |
+| a22 | Bulk IN `0x81` with no query: does anything arrive? Two queries before one read? A read shorter than 12 bytes? | The simulator's bulk IN queue | Nothing else assumed (`wire.md` 9) | Claim interface 0 and hold a bulk IN read for 60 s (read only). `C8 64` changes nothing (seen, P:443-456), so two queries then reads of 64 and of 8 bytes are reads too | 2 |
+| a23 | The query answer byte 9 and bytes 10..11 | Profile shown by the Windows software | Byte 9 = `0x65C` **assumed**; 10..11 zero (seen, P:455) | Query and settings read together over days; b14 for an unsaved profile | 3 |
+| a24 | Whether the USB serial string always equals the status serial | `HID_UNIQ`, Windows instance ID, Coldplate identity | Same in the dump, which replaced both (`wire.md` 1.4) | Compare `lsusb -v` iSerial with `coldplatectl status`; record only "equal" | 3 |
+| a25 | Unknown settings bytes: `0x03`, `0x04..0x05`, channel `+0x10`, `0x302..0x303`, `0x305`, LED parameters 9..11, unknown flag bits | Only stored and echoed; must not change on their own | Constant (`wire.md` 6.7); `0x305` 0 in 697 reads (P:203) | Diff every settings read in Coldplate's logs and new 24 h reads | 3 |
+| a26 | bcdDevice against hardware 1000; firmware 1019/1020 differences | Only if the simulator offers other revisions | **open** | Other users' lsusb dumps and status reports in public issues (reported) | 3 |
+| a27 | Which Linux programs read `tempN_offset`, `fan9_pulses`, `pwmN` (a GET_REPORT feature 3 each) | Unexpected feature reads at plug-in | **open** (`hosts.md` 3.4) | usbmon at boot, filter GET_REPORT | 3 |
+
+## (b) Answerable only by writing to the real OCTO
+
+All on output 8 (channel 7) and software sensor 16 unless stated. Save a
+baseline first; restore and save after; read back.
+
+| # | Question | Why it matters | Known now | Write | Watch | Prio |
+|---|---|---|---|---|---|---|
+| b1 | The exact rule for status `0x0F` after unsaved writes, names writes and saves | Coldplate's restart and "saved" checks read it (A:322-372); the Windows software is unknown | Seen rules (P:58; `wire.md` 5.5); exact rule **open** | Three settings writes without a save (output 8 preset 1 %, 2 %, 3 %), a names write (slot 7), then the save | `0x0F` in every report; settings read-back | 1 |
+| b2 | The kernel driver's save: SET_REPORT feature 2 (`21 09 02 03`) | Linux `pwmN` writes send it; a stall fails the sysfs write | **open** (P:105: not tried) | Output 8 preset 1 % without a save; then feature 2 with the 11 save bytes | Ack or stall; `0x0F` within 1.04 s | 1 |
+| b3 | A settings write with a bad CRC, a length of 1630 or 1632, or structure `0x0003` at `0x01` | The simulator must refuse, ignore or apply as the device does | **open** (`wire.md` 3) | A copy of the baseline with output 8 preset 1 %, each fault alone. Structure `0x0003` may change how the device reads the layout: last, and only with the owner present | Stall or ack; read-back; output 8 words | 2 |
+| b4 | A names write with a bad CRC or wrong length | As b3 | **open** | Slot 7 changed, each fault alone | Read-back | 2 |
+| b5 | A save with a bad CRC | Whether the device checks it | **open** | `02 00 00 00 02 00 00 00 00 00 00` after an unsaved output 8 write. Never other bytes 1..8: an unknown command byte could be a reset or an update | `0x0F` | 3 |
+| b6 | Settings or names write followed at once by a read, or by another write | NAK, stall or delay after a write; flash busy after a save | 150 ms worked (B:443) | Output 8 preset write; GET_REPORT at 0, 10, 50, 100 ms; the save then a GET_REPORT at once | Stall, latency | 2 |
+| b7 | Packets `0x04` and `0x0C` with a bad CRC or wrong length | The simulator's packet checks | **open** (`wire.md` 9) | Sensor 16 = 12.34 with the CRC broken; channel 7 input offset 100 with the CRC broken; then each with 50 and 52 bytes | Status `0x45 + 30`, `0xE5 + 56` | 2 |
+| b8 | What the device does with the unit byte; are `0x8000` and `0x7FFE` values | Status `0x65..0x74` (a16); P:402 | **assumed** (P:402) | Sensor 16 with units 3, 5, 8; then values `0x8000`, `0x7FFE` | `0x65 + 15`, `0x45 + 30`, its 15 s life | 2 |
+| b9 | Override rounding and the clamp of the overridden controller | Controller and output words | Formula measured (B:175-182); rounding and clamp **open** | Output 8 preset 33.33 %; overrides scale 1234; output offset 70 %; input offset −50 % | `0xE5 + 56` words, output 8 power | 2 |
+| b10 | Does an override act during a fallback? | Model says no (F:238-246) | **open** | Output 8 curve on sensor 16, fallback 40 %; let sensor 16 lapse; then channel 7 scale 2000 | Output 8 power | 3 |
+| b11 | Override echo on channels 0..6 and 9 | Coldplate resends unless echoed (`hosts.md` 4.5) | Channel 7 and 8 seen; others **assumed** (P:418-421) | Channel 9 (strip 2, no LEDs) scale 500. Channels 0..5 only with neutral values plus input offset 0.01 K, never channel 6 (pump) | `0xE5 + 8n` echo | 2 |
+| b12 | Strip status word with a scale and with the strips on | Status `0x125`, `0x12D` last word | 1000 and 10000 only (P:83); meaning **assumed** | Channel 8 scale 500; then `0x306` strips on with `0x304` = 50 % (no LEDs fitted, B:377) | `0x125`, `0x12D` | 3 |
+| b13 | Running state on a switch from target to curve; of a follower switched to its own curve; curve points out of order or shared | Controller word after a mode change | **open** (B:439; `behaviour.md` Curve) | Output 8: target mode on sensor 16 above target, then curve below its startup temperature. Then follow fan 3, then curve. Then points swapped | `0xE5 + 62` | 2 |
+| b14 | Out-of-range settings: mode 11..255, source 21..`0xFFFE`, P/I/D above 32767, minimum above maximum, profile 0 and 5, signal output 4 | Store and echo, or refuse, or act | **open** (`behaviour.md` Ranges) | Output 8 only for mode, source, gains, limits. Profile 5 unsaved, then the query. Signal output only with nothing connected | Read-back; output 8 words; query byte 9 | 3 |
+| b15 | D overflow with large errors | The target loop's wrap | Model wraps (F:60-63); **open** (B:442) | Output 8 target 0 °C, D 30000, sensor 16 at 300 °C | `0xE5 + 62` | 3 |
+| b16 | How often curve, fallback, follow and boost are evaluated: every 25 ms or per report | Output timing between reports | **open** (`behaviour.md` Timing) | Sensor 16 values sent at known offsets before a report, output 8 on a steep curve | Whether the next report shows the change | 3 |
+| b17 | Alarm bits 10, 11 and the flow bit in `0x137`; the flow alarm delay | Status alarm words | Bits 10, 11 and the flow bit **assumed** (P:89, 303) | Switch on sensor 3 and 4 alarms (not connected, raised at once); the flow alarm with limit 1.0 l/h (flow is 0) | `0x137`, `0x13B`, time to the bit | 2 |
+| b18 | Negative temperature alarm limits read signed; `>` or `>=` | Alarm words | **open** (B:441); `>` **assumed** (F:312) | Sensor 1 limit −1.00 °C (raises at once if signed); then a limit equal to the reading | `0x137` bit 8 | 3 |
+| b19 | Unknown LED effect codes stored and read back | Read-back must match | **reported** by aqdctl (P:262) | LED record 11 effect `0x06`, `0x19`, `0x20` | Read-back | 3 |
+| b20 | Names: a 24-byte slot with no `00`; bytes above `0x7F` | Read-back of what the Windows software writes | **open** (`wire.md` 8) | Slot 7 with 24 letters; with `C3 A4` | Read-back | 3 |
+| b21 | A USB reset or a SET_CONFIGURATION: what happens to overrides, software sensors, unsaved settings, uptime | usbredir sends `reset` at every guest port reset | **open** (`hosts.md` open points) | Channel 7 override, sensor 16 value, an unsaved output 8 write; then `USBDEVFS_RESET` | Next reports; settings read | 2 |
+| b22 | USB suspend: does the device sleep, stop reports, keep control | A host could suspend it | Linux keeps it on ("control on", `probe`); **open** | `power/control` to `auto` for 1 min with the hidraw node closed | Fans' speeds after; reports after resume | 3 |
+
+## (c) Answerable only with the Windows software in a VM
+
+Record each with the reference VM's passthrough and a usbmon pcap, or
+QEMU's `usb-redir` `pcap=` property. First look for the earlier reference
+VM recordings: they are not in this checkout (`hosts.md` 5.1).
+
+| # | Question | Why it matters | Known now | What to record | Prio |
+|---|---|---|---|---|---|
+| c1 | Windows enumeration against the real OCTO: order, wLengths, `0xEE`, MS OS 2.0 request and its 178-byte answer, string 0, device qualifier, SET_IDLE, report descriptor wLength | The simulator must answer each; gives a1 and a5 too | Expected from Microsoft posts (`hosts.md` 5.2, **reported**); none seen | A first plug-in into a fresh Windows VM (no `UsbFlags` entry for `0C70F0110100`), from reset to the first status report | 1 |
+| c2 | Which driver takes interface 0: WinUSB through MS OS 2.0, or an INF of the Windows software | Whether the simulator's MS OS 2.0 set is enough | **open** (`hosts.md` 5.3) | Device Manager or `pnputil /enum-devices /connected /drivers` for `MI_00`; its `DeviceInterfaceGUIDs` registry value | 1 |
+| c3 | When and how often the Windows software reads settings and names; whether it uses `HidD_GetInputReport`; whether it sends the query at start; whether it keeps a bulk IN read pending | Load and timing the simulator must bear | Reads seen, timing **open** (`hosts.md` 5.4) | 10 min with the window open, 10 min closed, a start and a close of the window and of its service | 1 |
+| c4 | When its background service writes the default profile | It overwrites the settings | Once of four starts (seen, P:473-477) | Service starts with the device on profile 1, on profile 2, after a settings change elsewhere | 2 |
+| c5 | What it does on a stall, a late answer, a bad CRC, a refused write | Fault parity | **open** (`hosts.md` 5.5) | Against the simulator, not the real device: each fault of `existing-fake.md` once | 2 |
+| c6 | Content of the sound packet `0x0A` | 48 data bytes the simulator only counts | All 0 with no sound (seen, P:291-296) | A VM with an audio device playing a sine, then music, with a sound effect on an LED controller | 3 |
+| c7 | Names with non-ASCII characters | b20's bytes | **open** | Rename fan 8 to `Lüfter 8` | 3 |
+| c8 | Windows 10 and 11 specifics: selective suspend of the HID interface, repeat enumeration after reboot | Requests after the first plug-in | **assumed** from Windows 7/8 posts | A second boot of the same VM with the device attached | 3 |
+| c9 | Its own pacing between settings write and read-back | Simulator timing under the Windows software | Save 3.73 to 3.99 s after the last write (seen, P:104) | Timestamps in c3 | 3 |
+
+## (d) Answerable only with a power cut or bench hardware
+
+A normal shutdown of the computer cuts the OCTO's 12 V (measured,
+B:192-197); it counts as a power cut here. Bench hardware means parts
+fitted to output 8 or to a spare input, never to the pump's circuit.
+
+| # | Question | Why it matters | Known now | Way | Prio |
+|---|---|---|---|---|---|
+| d1 | Overrides after a power loss | The simulator's power-on state | Neutral **assumed** (B:185-187, P:429-430) | Channel 7 scale 2000 with output 8 preset 10 %; shut down; read `0xE5 + 56` at boot | 2 |
+| d2 | Whether an unsaved write stores the settings before it; what a power cut does to `0x0F` | The `0x0F` rule (b1) | **open** (P:58) | Output 8 writes without a save; shut down; settings and `0x0F` at boot | 2 |
+| d3 | Names after a cut: whether earlier saved names are lost; whether a names save was taken | Flash model | Factory names came back (seen, P:333); earlier names lost **assumed** (P:334) | Names write and save; second names write without a save; shut down; read names | 2 |
+| d4 | Curve running state and target controller state (I sum, D memory) at power-on | First reports after a start | Model: running, all 0 (F:84-92); Coldplate counts it stopped (B:440) | Output 8 curve on sensor 1 between the curve's 0 % point and startup temperature, then a shutdown; output 8 in target mode for I and D | 2 |
+| d5 | Why the device twice came up with weeks-old settings | A fault mode the simulator may offer | Seen twice (B:200-207, P:110-115); cause **open** | Log settings and status at every boot for weeks; note how each shutdown went | 3 |
+| d6 | The partial 1200 s at a cut | `0x1C` | +1 per start decoded (a17) | Reads before and after cuts of known length | 3 |
+| d7 | Flow from pulses and correction; the flow source's unit for a controller; the flow alarm with a real flow and its delay | Flow parity once a meter is simulated | **open** (P:67, 172-178; B:435) | A pulse generator or a flow sensor on the flow input; output 8 on source 4 | 2 |
+| d8 | The signal output in each mode; raised-now or raised-earlier; pulses per alarm | Behaviour the Windows software shows | **open** (B:432) | A multimeter or logic probe on the signal output; alarms of b17 | 3 |
+| d9 | A spare temperature sensor: offsets applied to reports and controllers; read signed; below 0 °C | Sensor words | **open** (P:125); signed **assumed** (P:62) | A 10k sensor on input 2; offset ±1.00 °C; cold spray | 2 |
+| d10 | Fan physics on output 8: spin-up time, boost length, speed hold after a stop, currents and voltage against output, PWM or voltage drive | The simulator's fan model; fixture currents are far below the demo's (`behaviour.md`) | Fan 1 measured (B:148-152) | A spare 4-pin fan on output 8 with its alarm off; outputs 0 to 100 % in 5 % steps, boost on and off | 2 |
+| d11 | A small speed or voltage swing on an empty header | Output 8 words | 0 rpm, 12.15 to 12.16 V in single reports (B:433-434) | Oscilloscope on output 8's tach and supply pins at 11 to 100 % | 3 |
+| d12 | Factory settings and names | Power-on state of a fresh simulator | Six names seen (P:333); settings never read | A new OCTO out of the box. Never a factory reset | 3 |
+| d13 | Strip brightness and effects | Only the status words matter (b12) | No LEDs (B:377-378) | An RGBpx strip; not needed for USB parity | 3 |
+
+## Not to answer on the real OCTO
+
+- The requests of a firmware update and a factory reset. The simulator
+  stalls every request this spec does not list (**assumed**, `hosts.md`
+  5.4).
+- Settings bytes of unknown meaning changed on purpose (`0x03` may be a bus
+  address, Q:96). The simulator stores and echoes them.
+- Save reports with other bytes 1..8, and bulk packets with unknown
+  selectors: either could start something unrecoverable.
+
+## Where the spec files disagreed
+
+Found while checking. Each was settled by a source and fixed in place; the
+file's "Checked" section says so.
+
+| Files | Disagreement | Settled by |
+|---|---|---|
+| `golden.md` against `wire.md` 5.5, `behaviour.md` | "`0x0F` changes only after a save" | P:58 (seen): an unsaved write changes it too. The test at `session.rs` 7218 shows Coldplate's own-write rule only |
+| `behaviour.md` against `hosts.md` | Coldplate saves names at once (A:267-269) | The code waits 3.8 s (`session.rs` 4045, 4628; `main.rs` 1067) |
+| `hosts.md` against `usbredir.md` | Linux sends no device qualifier request | Kernel `check_highspeed` and run 2 (seen, three requests) |
+| `wire.md` against `hosts.md`, `behaviour.md` | The kernel driver's feature 2 save "taken, assumed" | P:105: not tried; **open** (b2) |
+| `existing-fake.md` against `golden.md` | Output rounding "from one report only" | 13 more floored values in `status-01`, `status-02` |
+| `hosts.md` 3.4 against the kernel source | "Every control report waits 200 ms" | `aqc_send_ctrl_data`: the save follows the write at once |
+
+Still open between sources (not spec files): see each file's
+contradictions. The fan flag bits are settled for the simulator: bit 0
+hold minimum, bit 1 start boost (seen; issue 112's OCTO captures and the
+driver repository's own `quadro_contol.hexpat` agree, P:571; only PR 62
+differs).

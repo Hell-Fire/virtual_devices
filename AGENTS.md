@@ -1,0 +1,55 @@
+# Rules for coding agents
+
+virtual_OCTO simulates an Aqua Computer OCTO (USB `0c70:f011`) in
+software. Linux programs and the Windows software in a VM talk to it as to
+the real device. It belongs with Coldplate, independent Linux fan and pump
+control for compatible Aqua Computer hardware.
+
+## The simulator never meets the real device
+
+- Serve the virtual OCTO only to a VM: over QEMU's usbredir, or over
+  USB/IP attached inside the guest. Never attach it to this computer's own
+  USB. A Coldplate service runs here and drives the real OCTO; it could take
+  the virtual one instead, and the pump would lose its software sensors.
+- Never pass the real OCTO into a VM that also has the virtual one.
+- Stop only a process you started, never one found by its name.
+
+## The real OCTO
+
+The rules of Coldplate's `AGENTS.md` under "Devices" hold here too:
+
+- Write to the real device only when asked. Before any write, save a
+  baseline; afterwards restore it byte for byte.
+- Never set a minimum pump speed in a test. Never test on the output that
+  drives a pump.
+- Never run a firmware update or a factory reset, on the real device or
+  the virtual one. Decline one the Windows software offers.
+- Alarms only on an output nothing depends on.
+
+Reading is always allowed: status reports, settings reads, passive capture.
+
+## Facts
+
+- Every behaviour carries its source, marked as in Coldplate's protocol
+  notes: **seen**, **measured**, **reported**, **decoded**, **assumed**,
+  **open**. `docs/fidelity.md` lists them.
+- What was never measured on the real device is modelled, and says so.
+- A test that holds bytes says where they were recorded.
+
+## Words and data
+
+- Never name the manufacturer's Windows software. Say "the Windows
+  software".
+- No real serial numbers or personal details in tracked files. The virtual
+  OCTO's serial is `10000-00001`. `fixtures/octo-1021/` is a real dump
+  with the serial replaced.
+- Large or private files (VM images, captures) go in `local/`, which git
+  ignores.
+
+## Git
+
+- Commit or push only when asked. The repository is private; making it
+  public needs the owner's word.
+- A commit title names the area, then what holds now: `usbredir: answers
+  the hello`.
+- Python 3.11 or newer, standard library only.
