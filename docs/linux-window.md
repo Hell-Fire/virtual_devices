@@ -50,8 +50,10 @@ simulated flash. An unexpected report change fails the check.
 
 After saving 37%, the runner switches off the virtual device and restores
 power. The guest gets access to the new USB nodes. The service must read
-the saved reports again without writing anything. The same window must
-then be able to switch the fan off.
+the saved reports again without writing anything. Switches to profile 2
+and back must take output 8 to 0% and then 37%. There is no manual save
+into profile 1. This checks that a change follows the active profile even
+after a restart. The same window must then be able to switch the fan off.
 
 The Windows software X.96 used the same initial reports for the name,
 preset, temperature offset and flow correction. For the name, only the

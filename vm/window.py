@@ -377,6 +377,13 @@ def workflow(w, d, reattach, references):
     if any(setup[:2] == b"\x21\x09" for setup, _, _ in d.traffic[before:]):
         raise ValueError("unexpected write on reconnection")
     print("verified restart with saved preset", flush=True)
+    w.click(99, 546)
+    time.sleep(1)
+    step("profile", lambda: w.click(552, 120), patched(settings, 1628, b"\x02"))
+    step("profile-back", lambda: w.click(420, 120), saved)
+    w.click(105, 415)
+    time.sleep(1)
+    w.shot("retained")
     step("off", lambda: w.enter(490, 707, "0"))
     w.click(110, 369)
     time.sleep(1)
@@ -394,10 +401,6 @@ def workflow(w, d, reattach, references):
     w.shot("alarms")
     step("limit", lambda: w.enter(670, 594, "62.5"), patched(settings, 0x654, b"\x18\x6a"))
     step("limit-back", lambda: w.enter(670, 594, "50"))
-    w.click(99, 546)
-    time.sleep(1)
-    step("profile", lambda: w.click(552, 120), patched(settings, 1628, b"\x02"))
-    step("profile-back", lambda: w.click(420, 120))
     w.click(105, 415)
     time.sleep(1)
     d.faults.set("stall", targets=["write-settings"])
@@ -446,8 +449,11 @@ def main():
     with session(binaries, folder, args.design) as (w, d, reattach):
         try:
             workflow(w, d, reattach, references)
-        except Exception:
-            w.shot("failure")
+        except Exception as error:
+            try:
+                w.shot("failure")
+            except (OSError, RuntimeError) as capture:
+                error.add_note(f"Could not capture the failed window: {capture}")
             raise
 
 
