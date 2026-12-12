@@ -9,7 +9,7 @@ from typing import Sequence
 from . import SERIAL
 from .clock import RealClock
 from .control import ControlServer, Simulator, control, parse_words
-from .device import Device, Options
+from .device import STATUS_PERIOD_MS, Device, Options
 from .reports import PacketError
 from .usbip import UsbipServer
 from .usbredir import UsbredirServer
@@ -43,7 +43,8 @@ def parser() -> argparse.ArgumentParser:
     serve.add_argument("--serial", default=SERIAL, help="serial number AAAAA-BBBBB")
     serve.add_argument("--settings", metavar="FILE", help="settings report to start from (1631 bytes)")
     serve.add_argument("--names", metavar="FILE", help="names report to start from (1013 bytes)")
-    serve.add_argument("--interval", type=float, default=1.0, metavar="SECONDS", help="seconds between status reports")
+    serve.add_argument("--interval", type=float, default=STATUS_PERIOD_MS / 1000, metavar="SECONDS", help="seconds between status reports")
+    serve.add_argument("--unpaced", action="store_true", help="omit normal USB and HID reply delays")
     ctl = commands.add_parser("ctl", help="talk to a running virtual OCTO")
     ctl.add_argument("--control", required=True, metavar="PATH")
     ctl.add_argument("words", nargs="+")
@@ -56,6 +57,7 @@ def build(args: argparse.Namespace) -> Simulator:
         settings=Path(args.settings).read_bytes() if args.settings else None,
         names=Path(args.names).read_bytes() if args.names else None,
         state_path=Path(args.state) if args.state else None,
+        paced=not args.unpaced,
         status_period_ms=max(1, round(args.interval * 1000)),
         faults=[fault_word(word) for word in args.fault])
     clock = RealClock()

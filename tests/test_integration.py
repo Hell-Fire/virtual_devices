@@ -186,7 +186,7 @@ class UsbredirSession(Session):
 class IntegrationTest(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock()
-        self.device = Device(self.clock, Options())
+        self.device = Device(self.clock, Options(status_period_ms=1000, paced=False))
 
     def test_a_session_over_usbip(self):
         server = UsbipServer(self.device, self.clock, port=0)
@@ -221,7 +221,7 @@ class IntegrationTest(unittest.TestCase):
 class TransportTest(unittest.TestCase):
     def setUp(self):
         self.clock = ManualClock()
-        self.device = Device(self.clock, Options())
+        self.device = Device(self.clock, Options(status_period_ms=1000, paced=False))
         self.servers = []
 
     def tearDown(self):

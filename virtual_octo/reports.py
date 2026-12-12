@@ -27,7 +27,8 @@ SETTINGS_FLOW_LIMIT, SETTINGS_PROFILE, SETTINGS_CHECKSUM = 0x65A, 0x65C, 0x65D
 STATUS_SERIAL, STATUS_HARDWARE, STATUS_FIRMWARE, STATUS_SAVED = 0x03, 0x07, 0x0D, 0x0F
 STATUS_CURRENT_HALVES = 0x21
 STATUS_UPTIME, STATUS_STARTS, STATUS_OPERATING = 0x14, 0x18, 0x1C
-STATUS_TEMPERATURES, STATUS_SOFTWARE = 0x3D, 0x45
+STATUS_SENSOR1_RAW = 0x31
+STATUS_TEMPERATURES, STATUS_SOFTWARE, STATUS_UNITS = 0x3D, 0x45, 0x65
 STATUS_SUPPLY, STATUS_CURRENT, STATUS_POWER, STATUS_FLOW = 0x75, 0x77, 0x79, 0x7B
 STATUS_ALARMS_NOW, STATUS_ALARMS_SEEN = 0x137, 0x13B
 
@@ -156,7 +157,7 @@ def _channel(report: bytes, base: int) -> Channel:
     curve = tuple((i16(report, base + 0x14 + 2 * i), u16(report, base + 0x34 + 2 * i))
                   for i in range(CURVE_POINTS))
     return Channel(report[base - 1], u16(report, base), u16(report, base + 2), i16(report, base + 4),
-                   u16(report, base + 6), u16(report, base + 8), u16(report, base + 10),
+                   i16(report, base + 6), u16(report, base + 8), u16(report, base + 10),
                    u16(report, base + 12), u16(report, base + 14), u16(report, base + 16),
                    i16(report, base + 18), curve)
 
@@ -302,6 +303,8 @@ class Status:
     alarms_now: int
     alarms_seen: int
     current_halves: tuple[int, ...] = ()
+    sensor1_raw: int | None = None
+    software_units: tuple[int, ...] = ()
 
 
 def build_status(status: Status, template: bytes) -> bytes:
@@ -317,6 +320,10 @@ def build_status(status: Status, template: bytes) -> bytes:
     put32(report, STATUS_OPERATING, status.operating_seconds)
     for n, value in enumerate(status.current_halves[:FANS]):
         put16(report, STATUS_CURRENT_HALVES + 2 * n, value)
+    if status.sensor1_raw is not None:
+        put16(report, STATUS_SENSOR1_RAW, status.sensor1_raw)
+    for n, unit in enumerate(status.software_units[:SOFTWARE_SENSORS]):
+        report[STATUS_UNITS + n] = unit
     for n, value in enumerate(status.temperatures):
         _put_word_or_none(report, STATUS_TEMPERATURES + 2 * n, value)
     for n, value in enumerate(status.software):
@@ -354,6 +361,8 @@ def parse_status(report: bytes) -> Status:
         uptime=u32(report, STATUS_UPTIME),
         starts=u32(report, STATUS_STARTS),
         operating_seconds=u32(report, STATUS_OPERATING),
+        sensor1_raw=u16(report, STATUS_SENSOR1_RAW),
+        software_units=tuple(report[STATUS_UNITS:STATUS_UNITS + SOFTWARE_SENSORS]),
         temperatures=tuple(_word_or_none(report, STATUS_TEMPERATURES + 2 * n) for n in range(TEMPERATURE_SENSORS)),
         software=tuple(_word_or_none(report, STATUS_SOFTWARE + 2 * n) for n in range(SOFTWARE_SENSORS)),
         supply=u16(report, STATUS_SUPPLY),

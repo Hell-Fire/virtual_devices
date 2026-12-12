@@ -37,6 +37,9 @@ Evidence words are those of `wire.md`:
 | `W7` | Microsoft USB team blog, "How does USB stack enumerate a device?" (Windows 7 era) |
 | `W8` | Microsoft USB team blog, "USB 2.1, 2.0, 1.1 device enumeration changes in Windows 8" |
 | `MSOS` | Microsoft Learn, "Microsoft OS Descriptors for USB Devices" and the MS OS 2.0 specification |
+| `W` | `docs/windows-guest.md`: Windows 11 with the physical and virtual devices, 12 Dec 2026 |
+| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not tracked) |
+| `descriptors/` | `fixtures/octo-1021/descriptors/`: descriptors read from the real OCTO on 9 Dec 2026 |
 
 Linux and QEMU sources were read from their `master` branches on
 2026-12-09; functions are named, not lines, as lines drift. The two
@@ -351,11 +354,11 @@ and checked writes against the known ones:
 - Reads tracked: GET_REPORT feature 3 and 8 (refvm:286-290). Interrupt IN
   status reports (refvm:274-277).
 
-Nothing in the sources documents the enumeration in those recordings. The
-pcaps are not in this checkout (`internal_use/vm/` is empty). So 5.2 and
-5.3 are expected from Microsoft's documentation, not seen.
+The earlier captures are private. Run W recorded Windows 11 against both
+devices. See [the paired runs](../windows-guest.md#physical-and-virtual-octo)
+for the comparison and the requests handled by the bridge.
 
-### 5.2 Windows enumeration (expected)
+### 5.2 Windows enumeration
 
 The VM's controller is QEMU's, so SET_ADDRESS never reaches the simulator,
 and port resets arrive as usbredir `reset` packets (section 2).
@@ -366,28 +369,33 @@ and port resets arrive as usbredir `reset` packets (section 2).
 | 2 | GET_DESCRIPTOR device, address 0 | `80 06 00 01 00 00 40 00` | 18 bytes; only bMaxPacketSize0 is used | the first 8 bytes | errors ignored if ≥ 8 bytes came; else back to #1, 3 times, then "Unknown Device" | reported (W7) |
 | 3 | second port reset | | | | | reported (W7); W8 drops it only for high speed, so a full-speed device still gets it |
 | 4 | SET_ADDRESS | | | | never reaches the simulator | reported (W7), decoded (Q-redir) |
-| 5 | GET_DESCRIPTOR device | `80 06 00 01 00 00 12 00` | 18 bytes | **yes**; bLength and type checked | back to #1, 3 times | reported (W7); wLength 18 **assumed** |
-| 6 | GET_DESCRIPTOR configuration | `80 06 00 02 00 00 FF 00` | all 65 bytes | **yes** | short: asked once more; error: back to #1, 3 times | reported (W7: 255 bytes) |
-| 7 | GET_DESCRIPTOR string `0xEE` (MS OS 1.0), langid 0 | `80 06 EE 03 00 00 12 00` | **open**; a stall is the safe answer, as MSOS requires one from a device without it | | Windows notes the result in `HKLM\SYSTEM\CurrentControlSet\Control\UsbFlags\0C70F0110100` (`osvc`) and does not ask again for this VID, PID and bcdDevice | reported (W7, MSOS); wLength `0x12` **assumed**; whether Windows 8.1 and later still ask when the BOS holds MS OS 2.0 is **open** |
+| 5 | GET_DESCRIPTOR device | `80 06 00 01 00 00 12 00` | 18 bytes | **yes**; bLength and type checked | back to #1, 3 times | reported (W7); wLength 18 seen (W) |
+| 6 | GET_DESCRIPTOR configuration | `80 06 00 02 00 00 FF 00` | all 65 bytes | **yes** | short: asked once more; error: back to #1, 3 times | reported (W7: 255 bytes); seen (W) |
+| 7 | GET_DESCRIPTOR string `0xEE` (MS OS 1.0), langid 0 | `80 06 EE 03 00 00 12 00` | `MSFT100`, vendor code 7 (seen, `descriptors/`) | | Windows notes the result in `HKLM\SYSTEM\CurrentControlSet\Control\UsbFlags\0C70F0110100` (`osvc`) and does not ask again for this VID, PID and bcdDevice | reported (W7, MSOS). Windows 11 did not ask, with MS OS 2.0 in the BOS (seen, W) |
 | 8 | GET_DESCRIPTOR string 0 | `80 06 00 03 00 00 FF 00` | the language list | | | reported (W7); wLength **assumed** |
 | 9 | GET_DESCRIPTOR BOS head, then whole (bcdUSB > `0x0200`) | `80 06 00 0F 00 00 05 00`, then `… 21 00` | 5, then 33 bytes | **yes**; checked: type `0x0F`, capabilities ≥ 1, lengths | head fails: skipped. Head works but the whole fails: enumeration fails. A capability that fails its check: the BOS is ignored | reported (W8: "immediately after the Language ID query") |
-| 10 | MS OS 2.0 descriptor set (Windows 8.1 and later, from the BOS) | `C0 07 00 00 07 00 B2 00` | the 178-byte set (**open**, `wire.md` 1.5) | **yes**: it names the driver of interface 0 | **assumed**: interface 0 then gets no driver, and the Windows software cannot reach its bulk endpoints | decoded from the BOS (lsusb) and MSOS |
+| 10 | MS OS 2.0 descriptor set (Windows 8.1 and later, from the BOS) | `C0 07 00 00 07 00 B2 00` | the 178-byte set (seen, `descriptors/msos20.bin`; `wire.md` 1.5) | **yes**: it names the driver of interface 0 | **assumed**: interface 0 then gets no driver, and the Windows software cannot reach its bulk endpoints | decoded from the BOS and MSOS; seen (W) |
 | 11 | GET_DESCRIPTOR string 3 (serial), langid `0x0409` | `80 06 03 03 09 04 FF 00` | "10000-00001" | printable ASCII, no comma, ≤ 255 bytes, bLength even and > 2 | an invalid serial is dropped and enumeration goes on; the device then gets a port-based instance ID | reported (W7); wLength **assumed** |
 | 12 | GET_DESCRIPTOR string 2 (product), langid `0x0409` | `80 06 02 03 09 04 FF 00` | "OCTO" | shown as the bus-reported description | | reported (W7) |
-| 13 | GET_DESCRIPTOR device qualifier | `80 06 00 06 00 00 0A 00` | a stall (a full-speed-only device) | | success would mean "could run faster" | reported (W7: only on a USB 1.1 hub at full speed with bcdUSB ≥ `0x0200`); the stall is **assumed** (lsusb showed none) |
+| 13 | GET_DESCRIPTOR device qualifier | `80 06 00 06 00 00 0A 00` | a stall (a full-speed-only device) | | success would mean "could run faster"; after the stall Windows went on (seen, W) | reported (W7: only on a USB 1.1 hub at full speed with bcdUSB ≥ `0x0200`); the stall seen (`descriptors/`) |
 
 Windows checks the order of none of these against the device. W8 warns
 devices not to rely on the order. The simulator must answer each request
 whenever it comes.
 
-### 5.3 Drivers (expected)
+Windows 11 sent, in this order (seen, W): device descriptor with wLength
+64, then 18; configuration 255; BOS 255 (at a boot 5, then 33); the MS OS
+2.0 set; strings 3, 0 and 2; the device qualifier; SET_CONFIGURATION 1;
+strings 2 and 5, 4 bytes first, then whole; GET_STATUS; SET_IDLE 0; the
+report descriptor with wLength 124. A reboot of the guest sent the same.
+
+### 5.3 Drivers (expected; seen against the simulator)
 
 | Step | Who | Requests | Evidence |
 |---|---|---|---|
-| composite parent | class `EF/02/01` with an IAD loads `usbccgp` | SET_CONFIGURATION 1 (a `set_configuration` packet over usbredir). It may read the iInterface and iFunction strings (2, 5) for the children's names | **assumed** from Windows' composite driver rules; strings **open** |
-| interface 0 (`USB\VID_0C70&PID_F011&MI_00`) | WinUSB, if the MS OS 2.0 set gives it compatible ID `WINUSB`. The set's 178 bytes fit exactly a WinUSB function subset with one `DeviceInterfaceGUIDs` property (`wire.md` 1.5). No other property fits in that length, so no idle or power settings | nothing until a program opens it | **assumed** (length only); the content is **open** |
-| interface 0, other way | a driver the Windows software installs with an INF | | **open**: no source says. If the 178 bytes are as assumed, Windows needs no INF |
-| interface 1 (`MI_01`) | `hidusb` under `hidclass`; a "HID-compliant vendor-defined device" | GET_DESCRIPTOR report `81 06 00 22 01 00 7C 00` (wLength the descriptor length plus 64 is often seen in captures of Windows; the device answers 60 bytes); SET_IDLE 0 `21 0A 00 00 01 00 00 00`, a stall tolerated; then interrupt IN reads on `0x83` without end, a buffer of 327 bytes | **assumed** from Windows HID behaviour; wLength 124 **assumed** |
+| composite parent | class `EF/02/01` with an IAD loads `usbccgp` | SET_CONFIGURATION 1 (a `set_configuration` packet over usbredir), then strings 2 and 5 | seen (W) |
+| interface 0 (`USB\VID_0C70&PID_F011&MI_00`) | WinUSB (`winusb.inf`) through the compatible ID `USB\MS_COMP_WINUSB`, with `DeviceInterfaceGUIDs` `{99c4bbb0-e925-4397-afee-981cd0702166}` from the MS OS 2.0 set. No INF of the Windows software is needed | nothing until a program opens it | seen (W) |
+| interface 1 (`MI_01`) | `hidusb` under `hidclass`; a "HID-compliant vendor-defined device" | GET_DESCRIPTOR report `81 06 00 22 01 00 7C 00` (the device answers 60 bytes); SET_IDLE 0 `21 0A 00 00 01 00 00 00`, a stall tolerated; then interrupt IN reads on `0x83` without end, a buffer of 327 bytes | seen (W); the stall tolerated **assumed** |
 
 HID transfers from a Windows program (**reported**, Microsoft HID
 documentation, as remembered here; the wire forms are **seen**, P:94-104):
@@ -395,7 +403,7 @@ documentation, as remembered here; the wire forms are **seen**, P:94-104):
 | Program call | Wire |
 |---|---|
 | `ReadFile` on the HID handle | nothing new: `hidclass` hands over reports from its own interrupt reads |
-| `HidD_GetFeature` | GET_REPORT feature, `A1 01 0n 03 01 00 …` |
+| `HidD_GetFeature` | GET_REPORT feature, `A1 01 0n 03 01 00 …`. Seen with wLength 1631 for the names report `0x08` (W): Windows sizes feature reads by the longest feature report (decoded) |
 | `HidD_SetFeature` | SET_REPORT feature, `21 09 0n 03 01 00 …`. Seen with the report's own length: 1631 for `0x03`, 1013 for `0x08` (the run kept only writes of those lengths, refvm:331-340, and found names writes, P:314-315) |
 | `WriteFile` | interrupt OUT if the interface has one; the OCTO has none, so SET_REPORT output on EP0 |
 | `HidD_SetOutputReport` | SET_REPORT output on EP0, always |
@@ -408,17 +416,20 @@ made it cannot be told from the wire.
 
 | When | Sends | Evidence |
 |---|---|---|
-| its start | a `0x0C` overrides packet | seen (P:423-424) |
+| its start | a `0x0C` overrides packet | seen (P:423-424); not in W (see "Contradictions") |
+| install, service start, reboot | nothing written | seen once (W) |
+| its service, running alone | interrupt IN only: no bulk packet, no query in 18 minutes | seen (W, no software sensor or override set up) |
+| its window opens | GET_REPORT feature 3 and 8, once each | seen (W) |
 | its start, once of four times: its background service with the device present | SET_REPORT feature 3 with the stored default profile, then the save, without reading the device first. When it does this is **open** | seen on 2026-12-03 (P:473-477) |
-| any time it runs | GET_REPORT feature 3 and 8 | seen (refvm:286-290). How often and when is **open** |
+| any time it runs | GET_REPORT feature 3 and 8 | seen (refvm:286-290). When, beyond the window's opening, is **open** |
 | always, as Windows polls | interrupt IN `0x83`: status reports | seen (refvm:274-277, P:45) |
 | while a software sensor has a source | a `0x04` packet, 51 bytes, every 1.00 to 1.02 s (0.91 to 1.36 s at the extremes) | seen (P:341-345) |
 | a software sensor gets a source | the `0x04` packets start; a names write renames the sensor after its source | seen (P:388, P:531) |
 | a software sensor loses its source | `0x7FFF` in its slot at once; with no source left, no more packets | seen (P:388) |
 | an override changes | a `0x0C` packet | seen (P:423-424) |
-| an LED controller gets a sound effect with a source | `0x0A` packets, 51 bytes, 30.7 a second, until it gets another effect | seen (P:291-296) |
-| a settings change | SET_REPORT feature 3, the whole report. The save follows 3.73 to 3.99 s after the last write (582 times) | seen (P:104) |
-| a names change | SET_REPORT feature 8. No save of its own: the save comes at the next settings change or at close | seen (P:328-329) |
+| an LED controller gets a sound effect with a source | `0x0A` packets, 51 bytes, about 31 a second during playback, slower during silence in the tone run | seen (P:291-296, W) |
+| a settings change | SET_REPORT feature 3, the whole report. The save follows 3.73 to 3.99 s after the last write (582 times). The write also carries the followers' chart speed copied from their leader, and may lower curve points by 0.01 % | seen (P:104; W) |
+| a names change | SET_REPORT feature 8, Latin-1, one byte a character. No save of its own: the save comes at the next settings change or at close | seen (P:328-329; W) |
 | a profile switch | `C8 64`, reads the 12-byte answer; GET_REPORT feature 8; SET_REPORT feature 3 with the stored profile, its number at `0x65C`; the save | seen (P:445-447, P:465-467) |
 | choosing the profile already active | `C8 64` and its answer; GET_REPORT feature 8; no write | seen (P:469-471) |
 | an import | SET_REPORT feature 8 (even unchanged); 0.9 s later SET_REPORT feature 3; 3.85 s later the save | seen (P:518) |
@@ -438,7 +449,9 @@ request not in this file should get a stall (**assumed**).
 | a stall on the MS OS 2.0 request | interface 0 without a driver (**assumed**) | |
 | a stall on SET_IDLE | ignored | **assumed** |
 | a stall on interrupt IN | `hidclass` resets the pipe and reads again | **assumed** |
-| a stall or late answer to a GET_REPORT or SET_REPORT | the call fails in the Windows software. What it then does is **open** | |
+| every SET_REPORT stalls | it resent the settings write about every 11 ms, 97 times, then the save 43 times. No error shown; the field kept the new value. It did not resend once writes were taken again | seen (W) |
+| a late answer to a GET_REPORT or SET_REPORT; a stalled GET_REPORT | **open** | |
+| no status report for 25 s | it kept the last values, showed no warning, and went on when reports came back | seen (W) |
 | a stalled or late bulk packet or query | **open**; WinUSB's default pipe timeout is none, so a late answer waits (**assumed**, WinUSB defaults) | |
 
 ## 6. Answers that must be exact
@@ -459,37 +472,33 @@ request not in this file should get a stall (**assumed**).
 
 ## Open points
 
-- The 178-byte MS OS 2.0 descriptor set: content and GUID. It must be read
-  from the device with `C0 07 00 00 07 00 B2 00`.
-- Whether the device answers string `0xEE`, the device qualifier and
-  `GET_REPORT` input 1; stall is assumed for the first two.
-- The language list of string 0; `0x0409` is assumed.
+- Whether the device answers `GET_REPORT` input 1.
 - The device's answer to SET_IDLE, SET_PROTOCOL, GET_STATUS of interface
-  and endpoint, GET_CONFIGURATION, GET_INTERFACE.
-- The kernel driver's save as SET_REPORT feature 2: acked, stalled, and
-  does it save.
-- GET_REPORT with a wLength other than the report's length; a SET_REPORT of
-  wrong length, CRC or structure; an unknown report ID.
-- How fast the device answers a control request; whether it NAKs or stalls
-  a request soon after a write. Hosts keep 200 ms anyway.
+  and endpoint, GET_INTERFACE.
+- GET_REPORT with a wLength other than the report's length (the Windows
+  software sends 1631 for names, W); a SET_REPORT of wrong length, CRC or
+  structure; an unknown report ID.
+- Why a read 0 ms after a write was once refused, and why every feature
+  request stalled after a write sent straight after another (R:b6,
+  `wire.md` 3). Hosts keep 200 ms anyway.
 - The phase and jitter of the status report on `0x83`.
 - Bulk IN: whether anything but `C8 64` queues an answer; what happens to an
   answer the host never reads, and to a second query before the first is
   read.
 - What a USB bus reset or SET_CONFIGURATION does to the device's state:
-  overrides, software sensor values, unsaved settings.
+  overrides, software sensor values, unsaved settings. A replug of the USB
+  lead with the 12 V on kept unsaved settings and did not restart the
+  device (R:b6).
 - The `EPROTO` after releasing interface 0 right after a bulk packet
   (open-aqua): its cause, and whether to model it.
-- When the Windows software reads settings and names, and how often.
-- Whether the Windows software sends the query at its start, and whether it
-  keeps a bulk IN read pending.
-- Whether interface 0 under Windows is bound by WinUSB through the MS OS 2.0
-  set or by an INF the Windows software installs.
-- What the Windows software does on a stall or timeout.
-- When the Windows software's background service writes the default profile.
-- Windows 10 and 11 enumeration: the sources are the Windows 7 and Windows 8
-  posts. wLengths of the string, `0xEE` and report descriptor requests are
-  assumed.
+- When the Windows software reads settings and names beyond the window's
+  opening (W).
+- Whether the Windows software keeps a bulk IN read pending, and whether
+  it sends the query at a start with a software sensor or override set up.
+- What the Windows software does on a late answer or a stalled read.
+- When the Windows software's background service writes the default profile:
+  not at install, start or reboot in one run (W).
+- Windows 10 enumeration and physical USB resets under Windows 11.
 - Which Linux programs read `tempN_offset`, `fan9_pulses` or `pwmN` at
   plug-in, causing feature reads.
 - USB suspend: neither host is known to suspend the device (Linux showed
@@ -516,6 +525,10 @@ request not in this file should get a stall (**assumed**).
 - `docs/architecture.md` says the service takes a sample "once a second"
   (A:22). While a device is open, the code takes one per status report the
   device sends (`server.rs:1065-1099`), so the rate is the device's.
+- The Windows software sent an overrides packet at its start in the
+  reference VM (P:423-424). In W its service sent no bulk packet in 18
+  minutes, with no software sensor and no override set up. Which holds when
+  is open.
 - The old fake's serial 99999-00001 cannot be held in the status report's
   16-bit halves; it reads 65535-00001 there (fake:15-16), while its string
   descriptor says 99999-00001. The status serial and the string disagree.

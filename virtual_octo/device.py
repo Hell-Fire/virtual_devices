@@ -12,13 +12,15 @@ from .clock import Clock
 from .descriptors import BABBLE, DROP, ERROR, HANG, OK, STALL, Descriptors, Reply, Setup, UsbState
 from .firmware import Firmware, Override
 from .memory import Flash, Memory, Rules
-from .plant import Plant
+from .plant import Plant, sensor1_word
 from .reports import (
     STATUS_LEN, ControllerStatus, FanStatus, PacketError, Status, build_status, is_query, parse_overrides,
     parse_software_sensors, parse_sound, query_answer, serial_halves,
 )
 
 TICK_MS = 25
+STATUS_PERIOD_MS = 1010
+REPORT_MS = {"settings": 55, "write-settings": 55, "names": 35, "write-names": 35, "save": 5}
 INTERRUPT_IN, BULK_IN, BULK_OUT = 0x83, 0x81, 0x02
 READS = ("status", "settings", "names", "query")
 WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "unknown")
@@ -43,11 +45,15 @@ FAULTS: dict[str, tuple[str, ...]] = {
     "eproto": ("settings", "names"),
     "halt": ("status", "query"),
     "latency": TARGETS,
+    "busy": ("settings", "names"),
+    "wedge": ("settings", "names", "write-settings", "write-names", "save"),
 }
 DEFAULT_VALUES = {"slow": 1500, "firmware": 9999, "eproto": 500, "short": 300, "long": 400,
-                  "serial": "10000-00002", "latency": 50}
+                  "serial": "10000-00002", "latency": 50, "busy": 5, "wedge": 100}
 ONCE = ("disconnect", "old-settings", "factory-names")
+WEDGE_PAIRS = 2
 NUMBER_LIMITS = {"slow": (0, 3_600_000), "latency": (0, 3_600_000), "eproto": (0, 3_600_000),
+                 "busy": (0, 3_600_000), "wedge": (0, 3_600_000),
                  "short": (0, STATUS_LEN), "long": (STATUS_LEN, 0xFFFF), "firmware": (0, 0xFFFF)}
 
 
@@ -79,9 +85,10 @@ BULK_TARGETS = {0x04: "sensors", 0x0C: "overrides", 0x0A: "sound"}
 
 
 class Faults:
-    def __init__(self, record=None):
+    def __init__(self, record=None, removed=None):
         self._faults: dict[str, dict] = {}
         self._record = record or (lambda kind, text, log=True: None)
+        self._removed = removed or (lambda name: None)
 
     def set(self, name: str, on: bool = True, targets: Sequence[str] | None = None,
             count: int | None = None, value: float | None = None) -> None:
@@ -89,6 +96,7 @@ class Faults:
             raise ValueError(f"no fault {name!r}; known: {', '.join(FAULTS)}")
         if not on:
             self._faults.pop(name, None)
+            self._removed(name)
             return
         chosen: set[str] = set()
         for target in FAULTS[name] if targets is None else targets:
@@ -111,6 +119,7 @@ class Faults:
 
     def clear(self) -> None:
         self._faults.clear()
+        self._removed(None)
 
     def take(self, name: str, target: str | None = None) -> dict | None:
         fault = self._faults.get(name)
@@ -139,11 +148,12 @@ class Options:
     settings: bytes | None = None
     names: bytes | None = None
     state_path: Path | None = None
-    status_period_ms: int = 1000
+    status_period_ms: int = STATUS_PERIOD_MS
     seed: int = 0x2F6E2B1D
     rules: Rules = field(default_factory=Rules)
     refused_writes: str = "ack"
     faults: Sequence[tuple[str, float | None]] = ()
+    paced: bool = True
 
 
 class Listener(Protocol):
@@ -174,7 +184,7 @@ class Device:
         self.plant = Plant(self.options.seed)
         self.counters: dict[str, int] = {}
         self.events: deque[str] = deque(maxlen=400)
-        self.faults = Faults(self.record)
+        self.faults = Faults(self.record, self._fault_removed)
         for name, value in self.options.faults:
             self.faults.set(name, value=value)
         self.random = random.Random(self.options.seed)
@@ -191,8 +201,13 @@ class Device:
         self._next_report: bytes | None = None
         self._last_report: bytes | None = None
         self._next_report_ms = 0
+        self._report_timer = None
         self._answers: deque[bytes] = deque()
         self._last_bulk_ms: int | None = None
+        self._settings_done_ms: int | None = None
+        self._last_wedge_ms: int | None = None
+        self._wedge: set[str] | None = None
+        self._close_pairs = 0
         self.owner: object | None = None
         self.power_on()
 
@@ -228,6 +243,7 @@ class Device:
             if self.owner is not owner:
                 return
             self.owner = None
+            self._reset_timing("detach")
             for listener in list(self.listeners):
                 free = getattr(listener, "device_free", None)
                 if listener is not owner and free is not None:
@@ -239,6 +255,11 @@ class Device:
 
     def _latency(self, reply: Reply, target: str) -> Reply:
         extra = delay_of(self.faults.take("latency", target))
+        if self.options.paced and not reply.delay_ms:
+            if target == "usb":
+                extra += 4 + 2 * ((len(reply.data) + 63) // 64)
+            else:
+                extra += REPORT_MS.get(target, 0)
         return replace(reply, delay_ms=reply.delay_ms + extra) if extra else reply
 
     def _firmware_number(self, fault: dict | None = None) -> int:
@@ -264,9 +285,12 @@ class Device:
             self.memory.power_on(self._now, old_settings=self.faults.take("old-settings") is not None,
                                  factory_names=self.faults.take("factory-names") is not None)
             self.firmware.power_on()
-            self._next_report_ms = self._now + self.options.status_period_ms
+            self._sensor1_word = None
+            self._last_sound = None
+            self._next_report_ms = self._now + max(TICK_MS, self.options.status_period_ms)
             self._series = self.clock.every(TICK_MS, self._tick, self._now + TICK_MS)
             self.powered = True
+            self._schedule_report()
             self.record("power", f"on, start {self.memory.starts()}")
             for listener in list(self.listeners):
                 listener.power(True)
@@ -275,11 +299,11 @@ class Device:
         with self.lock:
             if not self.powered:
                 return
-            self._series.cancel()
-            self._series = None
+            self._cancel_timers()
             self.memory.power_cut(self._now)
             self.plant.power_cut()
             self._clear_buffers()
+            self._reset_timing("power cut")
             self.powered = False
             self.record("power", "cut")
             for listener in list(self.listeners):
@@ -296,9 +320,7 @@ class Device:
     def close(self) -> None:
         with self.lock:
             self.closed = True
-            if self._series is not None:
-                self._series.cancel()
-                self._series = None
+            self._cancel_timers()
             if self.powered:
                 self.memory.power_cut(self._now)
                 self.powered = False
@@ -306,18 +328,40 @@ class Device:
                 self.memory.flash.store(Path(self.options.state_path))
 
 
+    def _cancel_timers(self) -> None:
+        if self._series is not None:
+            self._series.cancel()
+            self._series = None
+        if self._report_timer is not None:
+            self._report_timer.cancel()
+            self._report_timer = None
+
+    def _schedule_report(self) -> None:
+        if self._next_report_ms < self._now + TICK_MS:
+            deadline = self._next_report_ms
+            self._report_timer = self.clock.call_at(deadline, lambda: self._between_ticks(deadline))
+
+    def _between_ticks(self, deadline: int) -> None:
+        with self.lock:
+            if self.powered and not self.closed and deadline == self._next_report_ms:
+                self._report_timer = None
+                self._next_report_ms += max(TICK_MS, self.options.status_period_ms)
+                self._send_status()
+
     def _tick(self) -> None:
         with self.lock:
             if not self.powered:
                 return
             self._now += TICK_MS
             readings = self.plant.readings()
+            self._sensor1_word = sensor1_word(readings.temperatures[0])
             drives = self.firmware.tick(self.memory.parsed, readings, self._now)
-            self.plant.step(TICK_MS, [drive.output for drive in drives])
+            self.plant.step(TICK_MS, [drive.output for drive in drives], [drive.boosting for drive in drives])
             self.memory.tick(self._now)
             if self._now >= self._next_report_ms:
-                self._next_report_ms += self.options.status_period_ms
+                self._next_report_ms += max(TICK_MS, self.options.status_period_ms)
                 self._send_status()
+            self._schedule_report()
 
     def status_report(self, serial: tuple[int, int] | None = None, firmware: int | None = None) -> bytes:
         with self.lock:
@@ -335,6 +379,8 @@ class Device:
                 uptime=self.memory.uptime(now), starts=self.memory.starts(),
                 operating_seconds=self.memory.operating_seconds(now),
                 temperatures=tuple(sensed.temperatures), software=tuple(sensed.software),
+                sensor1_raw=self._sensor1_word,
+                software_units=sensed.units,
                 supply=readings.supply, total_current=sum(fan.current for fan in fans),
                 total_power=sum(fan.electrical for fan in fans), flow=sensed.flow, fans=fans,
                 controllers=tuple(self.firmware.controller_status()),
@@ -476,14 +522,14 @@ class Device:
         try:
             if target == "sensors":
                 packet = parse_software_sensors(data)
-                self.firmware.software.supply(packet.values, self.clock.now_ms())
+                self.firmware.software.supply(packet.values, self.clock.now_ms(), packet.units)
                 self.record("sensors", data[1:33].hex())
             elif target == "overrides":
                 overrides = parse_overrides(data)
                 self.firmware.overrides = [Override(*values) for values in overrides]
                 self.record("overrides", json.dumps([list(values) for values in overrides[:8]]))
             elif target == "sound":
-                parse_sound(data)
+                self._last_sound = parse_sound(data)
                 self.record("sound", "sound packet", log=False)
             else:
                 self.record("unknown", f"bulk packet {data[:8].hex()} of {len(data)} bytes")
@@ -513,13 +559,67 @@ class Device:
             return False
         return self.faults.take("eproto", "settings" if report_id == 3 else "names") is not None
 
+    def _busy(self, target: str | None) -> bool:
+        if target not in ("settings", "names") or self._settings_done_ms is None:
+            return False
+        fault = self.faults.peek("busy")
+        if fault is None or self.clock.now_ms() - self._settings_done_ms > fault["value"]:
+            return False
+        return self.faults.take("busy", target) is not None
+
+    def _wedged(self, target: str | None) -> Reply | None:
+        if self._wedge is None or target not in self._wedge:
+            return None
+        self.record("stalled", f"wedged {target}")
+        return Reply(STALL)
+
+    def _close_write(self) -> bool:
+        fault = self.faults.peek("wedge")
+        last = self._last_wedge_ms
+        return (fault is not None and self._wedge is None and last is not None
+                and self.clock.now_ms() - last <= fault["value"])
+
+    def _wedge_now(self, data: bytes) -> bool:
+        if self._close_pairs + 1 < WEDGE_PAIRS or not self.memory.accepts_settings(data):
+            return False
+        fault = self.faults.take("wedge")
+        self._close_pairs = 0
+        self._wedge = set(fault["targets"])
+        self.record("wedge", f"settings write {self.clock.now_ms() - self._last_wedge_ms} ms after the last, "
+                             f"close pair {WEDGE_PAIRS}: hangs")
+        return True
+
+    def _reset_timing(self, why: str) -> None:
+        self._settings_done_ms = None
+        self._unwedge(why)
+
+    def _fault_removed(self, name: str | None) -> None:
+        if name in (None, "wedge"):
+            with self.lock:
+                self._unwedge("the fault switched off")
+
+    def _unwedge(self, why: str) -> None:
+        self._close_pairs = 0
+        self._last_wedge_ms = None
+        if self._wedge is not None:
+            self._wedge = None
+            self.record("unwedge", f"cleared by {why}")
+
     def _report_request(self, request: Setup, data: bytes) -> Reply:
         report_type, report_id = request.value >> 8, request.value & 0xFF
+        reading = request.request_type == 0xA1
+        target = (FEATURE_READS if reading else REPORT_WRITES).get((report_type, report_id))
+        wedged = self._wedged(target)
+        if wedged is not None:
+            return wedged
         if self._eproto(report_type, report_id):
             return Reply(ERROR)
-        if request.request_type == 0xA1:
-            return self._get_report(request, FEATURE_READS.get((report_type, report_id)))
-        return self._set_report(request, data, report_type, REPORT_WRITES.get((report_type, report_id)))
+        if reading:
+            if self._busy(target):
+                self.record("stalled", f"busy {target}")
+                return Reply(STALL)
+            return self._get_report(request, target)
+        return self._set_report(request, data, report_type, target)
 
     def _get_report(self, request: Setup, target: str | None) -> Reply:
         if target is None:
@@ -543,14 +643,27 @@ class Device:
         faulty = self._write_fault(target)
         if faulty is not None:
             return faulty
+        accepted_settings = False
+        close = target == "write-settings" and self._close_write()
         if self.faults.take("reject", target):
             self.record("rejected", target)
+        elif close and self._wedge_now(data):
+            return Reply(HANG)
         elif not self._apply_write(target, data):
             self.record("refused", f"{target} of {len(data)} bytes")
             if self.options.refused_writes == "stall":
                 return Reply(STALL)
+        elif target == "write-settings":
+            accepted_settings = True
+            if self.faults.peek("wedge") is not None:
+                self._last_wedge_ms = self.clock.now_ms()
+                if close:
+                    self._close_pairs += 1
         reply = Reply(OK, actual=len(data), delay_ms=delay_of(self.faults.take("slow", target)))
-        return self._latency(reply, target)
+        reply = self._latency(reply, target)
+        if accepted_settings:
+            self._settings_done_ms = self.clock.now_ms() + reply.delay_ms
+        return reply
 
     def _apply_write(self, target: str, data: bytes) -> bool:
         if target == "write-settings":
@@ -585,6 +698,7 @@ class Device:
             self.usb.reset()
             self._clear_buffers()
             self.record("reset", "USB reset")
+            self._reset_timing("USB reset")
 
 
     def state(self) -> dict:
@@ -598,6 +712,7 @@ class Device:
                 "saved-settings": self.memory.flash.settings.hex(), "saved-names": self.memory.flash.names.hex(),
                 "overrides": [[o.input_offset, o.output_offset, o.scale] for o in self.firmware.overrides],
                 "software": list(self.firmware.software.values(now)),
+                "last-sound": list(self._last_sound) if self._last_sound is not None else None,
                 "drive": [{"controller": drive.controller / 100, "output": drive.output / 100,
                            "rpm": reading.rpm, "boost": drive.boosting}
                           for drive, reading in zip(self.firmware.drives, readings.fans)],
@@ -609,4 +724,5 @@ class Device:
                 "uptime": self.memory.uptime(now) / 10, "saved-checksum": self.memory.saved_checksum(now),
                 "profile": self.memory.profile(), "signal": self.firmware.signal,
                 "flags": list(self.firmware.flags), "time-ms": now, "powered": self.powered,
+                "wedged": self._wedge is not None,
             }

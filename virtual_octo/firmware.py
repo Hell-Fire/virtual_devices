@@ -76,10 +76,11 @@ class SoftwareSensors:
     def __init__(self):
         self.clear()
 
-    def supply(self, values: Sequence[int | None], now_ms: int) -> None:
+    def supply(self, values: Sequence[int | None], now_ms: int, units: Sequence[int] = ()) -> None:
         for n, value in enumerate(values[:SOFTWARE_SENSORS]):
             if value is not None:
                 self.kept[n], self.at[n] = value, now_ms
+                self.units[n] = units[n] if n < len(units) else 0
 
     def values(self, now_ms: int) -> tuple[int | None, ...]:
         return tuple(
@@ -88,6 +89,7 @@ class SoftwareSensors:
         )
 
     def clear(self) -> None:
+        self.units = [0] * SOFTWARE_SENSORS
         self.kept: list[int | None] = [None] * SOFTWARE_SENSORS
         self.at = [0] * SOFTWARE_SENSORS
 
@@ -98,6 +100,7 @@ class Sensed:
     flow: int
     flow_valid: bool
     software: tuple[int | None, ...]
+    units: tuple[int, ...] = (0,) * SOFTWARE_SENSORS
 
 
 NOTHING_SENSED = Sensed((None,) * 4, 0, False, (None,) * SOFTWARE_SENSORS)
@@ -106,18 +109,21 @@ NOTHING_SENSED = Sensed((None,) * 4, 0, False, (None,) * SOFTWARE_SENSORS)
 def on_curve(points: Sequence[tuple[int, int]], at: int) -> int:
     if not points:
         return 0
-    if at <= points[0][0]:
-        return points[0][1]
-    if at >= points[-1][0]:
-        return points[-1][1]
-    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+    x0, y0 = points[0]
+    if at <= x0:
+        return y0
+    for x1, y1 in points[1:]:
+        x1 = max(x1, x0 + 1)
         if at <= x1:
-            return y0 + (y1 - y0) * (at - x0) // max(x1 - x0, 1)
+            step = abs(y1 - y0) * (at - x0) // (x1 - x0)
+            return y0 + (step if y1 >= y0 else -step)
+        x0, y0 = x1, y1
     return points[-1][1]
 
 
 def fitted(controller: int, minimum: int, maximum: int) -> int:
-    return minimum + controller * (maximum - minimum) // FULL
+    step = abs(controller * (maximum - minimum)) // FULL
+    return minimum + (step if maximum >= minimum else -step)
 
 
 def laid_over(controller: int, over: Override) -> int:
@@ -165,7 +171,8 @@ class Firmware:
         offsets = settings.sensor_offsets
         temperatures = tuple(None if t is None else t + o for t, o in zip(readings.temperatures, offsets))
         flow, flow_valid = flow_of(readings.flow_pulses_per_hour, settings)
-        self.sensed = Sensed(temperatures, flow, flow_valid, software)
+        units = tuple(unit if value is not None else 0 for value, unit in zip(software, self.software.units))
+        self.sensed = Sensed(temperatures, flow, flow_valid, software, units)
         turning = [fan.speed_signal for fan in readings.fans]
         self.drives = self._drive(settings, turning)
         self._flag(turning, now_ms)
@@ -195,6 +202,7 @@ class Firmware:
                 found = own[leader]
             kept = found if found is not None else self.kept[f]
             self.kept[f] = Drive(kept.controller, kept.output)
+            self.running[f] = kept.controller > 0
             boosting = settings.fans[f].start_boost and kept.output > 0 and not turning[f]
             result.append(Drive(kept.controller, FULL if boosting else kept.output, boosting))
         return result
@@ -203,11 +211,9 @@ class Firmware:
         channel, setup, over = settings.channels[f], settings.fans[f], self.overrides[f]
         if channel.mode == PRESET:
             controller = laid_over(channel.preset + over.input_offset, over)
-            self.running[f] = controller > 0
             return Drive(controller, controller)
         measured = self.source(channel.source)
         if measured is None:
-            self.running[f] = setup.fallback > 0
             return Drive(setup.fallback, setup.fallback)
         measured += over.input_offset
         if channel.mode == TARGET:
@@ -220,7 +226,6 @@ class Firmware:
             starts = self.running[f] or measured >= channel.startup
             controller = asked if asked > 0 and starts else 0
         controller = laid_over(controller, over)
-        self.running[f] = controller > 0
         if controller > 0:
             output = fitted(controller, setup.minimum, setup.maximum)
         else:

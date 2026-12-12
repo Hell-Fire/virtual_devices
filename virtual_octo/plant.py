@@ -2,7 +2,7 @@ import math
 from dataclasses import dataclass
 from typing import Sequence
 
-KINDS = ("fan", "pump", "empty")
+KINDS = ("fan", "pump", "empty", "spare")
 FULL_RPM = (1680, 1450, 1380, 1335, 1465, 1360, 2780, 1500)
 FULL_MA = (82, 20, 20, 25, 25, 22, 0, 0)
 STARTS, STOPS = 1000, 500
@@ -14,6 +14,45 @@ WATER_LIMITS = (20.0, 45.0)
 SUPPLY = 1216
 METER_PULSES = 169
 TEMPERATURE_LIMITS = (-327.67, 327.66)
+SENSOR1_WORDS = ((3196, 38148), (3213, 38056), (3226, 37984), (3264, 37765), (3274, 37705),
+                 (3310, 37491), (3335, 37347), (3377, 37093), (3387, 37039))
+RIG_SPEEDS = (
+    (0, (0,) * 6),
+    (2669, (455, 369, 377, 362, 377, 371)),
+    (2874, (479, 389, 397, 382, 395, 391)),
+    (2957, (505, 408, 415, 400, 415, 408)),
+    (3082, (537, 463, 466, 424, 467, 459)),
+    (3287, (558, 484, 486, 476, 487, 480)),
+    (5000, tuple(v / 2 for v in FULL_RPM[:6])),
+)
+SPARE_CURVE = ((500, 0, 0), (1000, 160, 2), (1500, 230, 3), (2500, 405, 7), (4000, 655, 12),
+               (6000, 910, 27), (8000, 1190, 49), (10000, 1390, 81))
+
+
+def spare_target(power: int) -> tuple[float, float]:
+    if power <= STOPS:
+        return 0, 0
+    for (lo, a, x), (hi, b, y) in zip(SPARE_CURVE, SPARE_CURVE[1:]):
+        if power <= hi:
+            fraction = (power - lo) / (hi - lo)
+            return a + (b - a) * fraction, x + (y - x) * fraction
+    raise ValueError("power exceeds 100%")
+
+
+def sensor1_word(temperature: int | None) -> int | None:
+    if temperature is not None:
+        for (lo, a), (hi, b) in zip(SENSOR1_WORDS, SENSOR1_WORDS[1:]):
+            if lo <= temperature <= hi:
+                return round(a + (b - a) * (temperature - lo) / (hi - lo))
+    return None
+
+
+def target_speed(n: int, full: int, power: int, calibrated: bool) -> float:
+    if calibrated and n < 6 and power < 5000:
+        for (lo, a), (hi, b) in zip(RIG_SPEEDS, RIG_SPEEDS[1:]):
+            if power <= hi:
+                return a[n] + (power - lo) * (b[n] - a[n]) / (hi - lo)
+    return full * power / 10000
 
 
 @dataclass
@@ -64,6 +103,42 @@ class Spin:
         self.since_ms = READING_HELD_MS + 1
         self.speed = 0.0
         self.reading = 0
+        self.current = 0.0
+        self.boost_lag_ms = 0
+
+    def spare_step(self, dt_ms: int, power: int, boosting: bool) -> None:
+        self.boost_lag_ms = 1150 if boosting else max(0, self.boost_lag_ms - dt_ms)
+        if not self.turns:
+            self.speed = self.current = 0.0
+            self.boost_lag_ms = 0
+            if self.since_ms >= (2000 if power == 0 else 3000):
+                self.reading = 0
+            return
+        rpm, ma = spare_target(power)
+        if self.since_ms <= 500:
+            self.current = 46
+            return
+        if self.since_ms <= 2500 and power == 10000:
+            self.current = ma + 40 - (self.since_ms - 1000) * 0.018
+        else:
+            self.current = ma
+        if self.boost_lag_ms:
+            if self.since_ms < 2100:
+                return
+            if not boosting and self.boost_lag_ms > 500:
+                self.current = (self.current + SPARE_CURVE[-1][2]) / 2
+            rpm = SPARE_CURVE[-1][1]
+        elif self.since_ms < 1750 and power < 10000:
+            return
+        gap = rpm - self.speed
+        if abs(gap) > 55:
+            rate = max(120, rpm * 0.28) if gap > 0 else 300
+            if self.boost_lag_ms:
+                rate = 450
+            self.speed += max(-rate, min(rate, gap)) * dt_ms / 1000
+        else:
+            self.speed += max(-2, min(2, gap)) * dt_ms / 1000
+        self.reading = round(self.speed)
 
     def signal(self) -> bool:
         return self.since_ms >= SIGNAL_AFTER_START_MS if self.turns else self.reading > 0
@@ -78,6 +153,12 @@ def parse_header(text: str, keep: Header) -> Header:
     kind, _, rpm = str(text).partition(":")
     if kind not in KINDS:
         raise ValueError(f"header kind {kind!r} is not one of {', '.join(KINDS)}")
+    if kind == "spare":
+        if rpm and rpm != str(SPARE_CURVE[-1][1]):
+            raise ValueError("the spare fan has a fixed speed curve")
+        return Header(kind, *SPARE_CURVE[-1][1:])
+    if keep.kind == "spare":
+        keep = Header()
     full_ma = (keep.full_ma or Header().full_ma) if kind == "fan" else keep.full_ma
     return Header(kind, int(rpm) if rpm else keep.full_rpm, full_ma)
 
@@ -86,6 +167,7 @@ class Plant:
     def __init__(self, seed: int = 0x2F6E2B1D, headers: Sequence[Header] | None = None):
         self.noise = Noise(seed)
         self.headers = list(headers) if headers is not None else default_headers()
+        self.rig = tuple(self.headers) if headers is None else (None,) * 8
         if len(self.headers) != 8:
             raise ValueError("the OCTO has 8 fan headers")
         self.spins = [Spin() for _ in self.headers]
@@ -100,7 +182,7 @@ class Plant:
         self.powers = [0] * 8
         self._readings = self._read()
 
-    def step(self, dt_ms: int, powers: Sequence[int]) -> None:
+    def step(self, dt_ms: int, powers: Sequence[int], boosts: Sequence[bool] = ()) -> None:
         self.powers = [max(0, min(10000, int(p))) for p in powers]
         self.water_ms += dt_ms
         while self.water_ms >= 1000:
@@ -109,7 +191,7 @@ class Plant:
                 self.water += self.noise.next() * WATER_NOISE + (WATER_START - self.water) * WATER_PULL
                 self.water = min(max(self.water, WATER_LIMITS[0]), WATER_LIMITS[1])
         kept = SPEED_KEPT_PER_S ** (dt_ms / 1000)
-        for header, spin, power in zip(self.headers, self.spins, self.powers):
+        for n, (header, spin, power) in enumerate(zip(self.headers, self.spins, self.powers)):
             if header.kind == "empty":
                 spin.stop()
                 continue
@@ -118,7 +200,10 @@ class Plant:
             elif not spin.turns and power >= STARTS:
                 spin.turns, spin.since_ms = True, 0
             spin.since_ms += dt_ms
-            target = header.full_rpm * power / 10000 if spin.turns else 0.0
+            if header.kind == "spare":
+                spin.spare_step(dt_ms, power, bool(boosts) and boosts[n])
+                continue
+            target = target_speed(n, header.full_rpm, power, header is self.rig[n]) if spin.turns else 0.0
             spin.speed = target + (spin.speed - target) * kept
             if spin.turns:
                 spin.reading = max(0, int(spin.speed + self.noise.next() * 6))
@@ -128,7 +213,12 @@ class Plant:
 
     def _fan(self, header: Header, spin: Spin, power: int) -> FanReading:
         voltage = self.supply if power > 0 else 0
-        if power <= 0 or header.kind != "fan":
+        signal = spin.signal()
+        if header.kind == "spare":
+            halves = round(2 * spin.current) if power else 0
+            if spin.boost_lag_ms and spin.since_ms < 4000:
+                signal = False
+        elif power <= 0 or header.kind != "fan":
             halves = 0
         elif spin.turns:
             halves = int(2 * header.full_ma * (power / 10000) ** 1.6)
@@ -138,7 +228,7 @@ class Plant:
         electrical = voltage * current // 1000
         rpm = spin.reading
         torque = int(electrical / (rpm * 2 * math.pi / 60) * 100) if rpm > 1 else 0
-        return FanReading(rpm, voltage, current, electrical, torque, spin.signal(), halves)
+        return FanReading(rpm, voltage, current, electrical, torque, signal, halves)
 
     def _temperature(self, n: int) -> int | None:
         if n in self.sensors:
@@ -210,7 +300,7 @@ class Plant:
         self.fixed_water, self.drift, self.flow = fixed_water, drift, flow
         self.meter_pulses, self.supply, self.sensors = pulses, supply, sensors
         for n, header in enumerate(headers):
-            if header is not self.headers[n] and header.kind == "empty":
+            if header != self.headers[n] and (header.kind in ("empty", "spare") or self.headers[n].kind == "spare"):
                 self.spins[n].stop()
         self.headers = headers
         self._readings = self._read()

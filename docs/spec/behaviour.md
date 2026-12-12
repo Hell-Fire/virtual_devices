@@ -23,6 +23,8 @@ byte layout is in the protocol spec; this file uses it only to name fields.
 | D | `Coldplate/crates/coldplate-ui/src/demo.rs`, line numbers |
 | S | `Coldplate/crates/coldplate-proto/src/octo/setting.rs` and `bulk.rs`, line numbers |
 | X | `virtual_OCTO/fixtures/octo-1021/`: `input-01.bin` (status), `feature-03.bin` (settings), `probe.txt` |
+| R | bench runs on the real OCTO, 12 Dec 2026, firmware 1021, output 8 only; cited by test, as R:b1. Reports in `local/bench/` (not tracked) |
+| W | `docs/windows-guest.md`: the Windows software in a Windows guest, against the simulator |
 
 The model in F matched every status report of five measured runs but about
 one in a hundred; the misses fell within a few ms of a D-memory step
@@ -37,7 +39,8 @@ one in a hundred; the misses fell within a few ms of a D-memory step
 | Error of the target controller | source − target, 0.01 K, signed 32-bit (measured, B:46-47) |
 | Hysteresis | unsigned 16-bit, 0.01 K (seen, P:163) |
 | Reset time | unsigned 16-bit, 0.1 s (seen, P:162) |
-| P, I, D | unsigned 16-bit (decoded, S:322; read unsigned or signed above 32767: open) |
+| P | signed 16-bit (measured, R:b14) |
+| I, D | 16-bit (decoded, S:322); unsigned assumed, signed above 32767 open |
 | Override input offset, output offset | signed 16-bit, 0.01 K and 0.01 % (signed assumed, P:79-80) |
 | Override output scale | ×1000, neutral 1000 (seen, P:81; S:77-81) |
 | Flow | 0.1 l/h (assumed, P:67) |
@@ -47,30 +50,43 @@ one in a hundred; the misses fell within a few ms of a D-memory step
 
 | What | Value | Evidence |
 |---|---|---|
-| Status report `0x01` | about once a second; 3 in 3 s | seen (P:45; X probe.txt) |
+| Status report `0x01` | 1009.988 ms mean across 299 intervals | measured (R:a12) |
 | Target controller loop | every 25 ms, 40 a second | measured (B:45); F:36 |
 | D-memory step | every N-th loop, N = reset time in 0.1 s, 0 counts as 1 | measured (B:96-99) |
-| Settings write takes effect | at once | seen (P:95) |
-| Read-back after a settings write | worked 150 ms after the write; Coldplate waits 200 ms | measured (B:443) |
+| Settings write takes effect | at once: in the first status report after it | seen (P:95); measured (R:b1, R:b13, R:b14) |
+| Settings write, names write, settings read | about 55 ms, 35 ms and 55 ms from submit to completion | measured (R:b1, R:b6) |
+| Read-back after a settings write | answered with the new settings 150 ms after, and 100, 50 and 10 ms after (3 of 3 each). 0 ms after: refused once in 3 with `EPIPE`. Coldplate waits 200 ms | measured (B:443; R:b6) |
 | A software sensor value | shows from the next status report | seen (P:399) |
 | A software sensor's value runs out | 15.0 to 15.1 s after its last real value | seen (P:400) |
 | Controller takes over after its source returns | at the next report | measured (B:158-159) |
-| Status `0x0F` follows a save | 0.02 to 1.04 s after the save | seen (P:58) |
-| Start boost on a real fan | 2 to 3 s | measured (B:148) |
+| Status `0x0F` follows a save | 0.02 to 1.04 s after the save; in the first status report after it (0.5 s in R:b1 and R:b2, set by the harness's timing; restores 0.96 to 1.01 s) | seen (P:58); measured (R:b1, R:b2) |
+| Start boost | 2 to 3 s on one fan, four consecutive reports on the spare | measured (B:148, R:d10) |
 | No-speed flag `0x08` | 5 s after output rises without speed; cleared in the first report with output 0 | seen (P:71); measured (B:228-232) |
-| Speed alarm | about 5 s without speed | measured (B:220) |
-| Temperature alarm, above limit | about 2 s | measured (B:217) |
-| Temperature alarm, sensor not connected | within 3.5 s of its switch going on | measured (B:218; P:303) |
+| Speed alarm | with the no-speed flag, about 5 s without speed; switched on while the flag is set, in the next report | measured (B:220; R:b17) |
+| Temperature alarm, above limit | about 2 s; 1.8 to 2.8 s after the switch went on | measured (B:217; R:b18) |
+| Temperature alarm, sensor not connected | 1.7 to 2.7 s after its switch goes on | measured (R:b17; B:218 and P:303 said within 3.5 s) |
+| An alarm switched off | gone from `0x137` and `0x13B` in the next report | measured (R:b17, R:b18) |
 | Operating seconds `0x1C` | rise by exactly 1200 each time the uptime passes a multiple of 1200 s | seen (P:61) |
 | Uptime `0x14` | 0.1 s steps | seen (P:59) |
 
+For 16 timed changes on software sensor 16, all second reports showed
+the new value, controller and power (**measured**, R:b16). At 19 ms
+before receipt only the controller word had changed. At 21 ms the
+sensor and controller had changed, with the previous power. Timing is
+from host bulk completion. The fields can come from different instants.
+
 The device's evaluation rate for curve, fallback, follow and boost is
-**open**. The model evaluates them once per status report and runs 40
-target loops with that report's error (F:251-253, D:828-851).
+**open**. Within 1 s, curve and follow outputs moved with a 0.01 K change
+of sensor 1 in the same report (measured, R:b13); so did the target output
+(measured, R:b14). The model
+evaluates them once per status report and runs 40 target loops with that
+report's error (F:251-253, D:828-851).
 
 ## Per-fan control: the whole pipeline
 
-Port of F:161-286. The model holds per fan: `running` (start: true),
+Port of F:161-286, with one change: a follower's `running` follows its
+controller output (measured, R:b13). F leaves it alone (F:195-207). The
+model holds per fan: `running` (start: true),
 the target controller state, and the last `controller` and `output`
 (start: 0). Fans are evaluated in three passes.
 
@@ -89,6 +105,7 @@ step(settings, source_value(src) -> Option<°C>, overrides[8], turning[8]):
   # pass 3: store, then start boost
   for f in fans:
       memory[f].controller, memory[f].output = result[f]     # before boost
+      running[f] = result[f].controller > 0                  # followers too (R:b13)
       boosting = start_boost(f) and result[f].output > 0 and not turning[f]
       if boosting: result[f].output = 100 %
       result[f].boosting = boosting
@@ -116,7 +133,7 @@ own(f):
       c = asked if asked > 0 and (running or v >= startup) else 0
   c = lay(c)
   running = c > 0
-  if c > 0:        out = min + c * (max - min) / 100 %
+  if c > 0:        out = min + c * (max - min) / 100 %   # truncated toward zero
   elif hold_min:   out = min
   else:            out = 0
   return (controller c, output out)
@@ -154,9 +171,10 @@ numbers (see "Rounding").
 | It runs if the controller output was above 0 % the second before, in any mode. The minimum from "hold minimum power" does not count | measured (B:27-29) |
 | Writing settings, the same or others, does not change whether it runs | measured (B:29-30) |
 | Running state after power-on | open (B:440). Model: running (F:84-92). Coldplate's restart notice and import check count it as stopped (B:440; A:415) |
-| Running state when switched from the target controller | open (B:40-41, 439). Model: running if the target output was above 0 |
-| Running state of a follower switched to the curve | open. Model: the follower's `running` is not updated while it follows (F:195-207), so it keeps the value from its last own mode |
-| Two points with the same temperature, or points out of order | open. Coldplate keeps them sorted and lets two share a temperature (B:351-356) |
+| Switched from the target controller: runs if the target output was above 0. Target 10.93 %, then a curve 4 K below its startup temperature: 54 % at once, running for 16 s | measured (R:b13); B:40-41, 439 had it open |
+| A follower switched to the curve runs if the followed output was above 0. Following 28.57 %, then the curve 4 K below startup: 53.91 %, running | measured (R:b13). Coldplate's model leaves a follower's `running` alone (F:195-207) and would keep it stopped |
+| Two points with the same temperature, or points out of order: stored as written | seen (R:b13) |
+| A shared or reversed point follows the previous one by 0.01 °C in the calculation. With both points at 32.00 °C, 32.00 gave 42.07% and 32.01 gave 48.08%. For 33.00 then 32.00 the step came at 33.01 | decoded from running curves (R:b13) |
 
 Measured cases, startup temperature 25 °C (B:31-38):
 
@@ -205,6 +223,7 @@ output(e) = held if |e| < hysteresis else worked_out(e)
 |---|---|
 | Output in 0.01 %, error in 0.01 K, whole numbers | measured (B:45-47) |
 | P part = P × e / 256: P 1000 gives 3.9 % per kelvin | measured (B:56) |
+| P `0x8000` and `0xFFFF` at +2 K gave 0. At −0.10 K the first gave 12.80%, and at −5 K the second gave 0.01%. Both match signed gains | measured (R:b14) |
 | I part: each loop adds I × e / 131072 (0.01 %), kept 0..100 %. Per second I × e / 3276.8 hundredths of a percent: I 1000 gives 0.3 % a second per kelvin; I 4000 at 2 K gave 2.44 % a second, the same downward, stopping at 0 | measured (B:57, 280-281) |
 | The reset time plays no part in I | measured (B:57) |
 | D part = D × memory / 4096 | measured (B:58; P:161) |
@@ -286,14 +305,14 @@ these values; the choice is not stored (seen, P:187-196).
 | Rule | Evidence |
 |---|---|
 | Output = minimum + controller × (maximum − minimum), for curve and target, when the controller gives more than 0 | measured (B:19, 44-45) |
-| Never below the minimum: holds only while the controller gives more than 0, or with hold minimum on. Controller 0 without hold minimum gives 0 % | measured (B:25) |
+| With minimum ≤ maximum never below the minimum: holds only while the controller gives more than 0, or with hold minimum on. Controller 0 without hold minimum gives 0 % | measured (B:25) |
 | Hold minimum does not count as "running" for the curve: such a fan stays at its minimum until the startup temperature | measured (B:28-29) |
 | Not applied to a preset, a fallback or a follower's own limits | measured (B:12-13, 154-158, 123-124) |
 | Fallback: when a controller's source has no value, output = fallback exactly, not fitted; 45 % with limits 20 % and 60 % gives 45 %, curve and target alike | measured (B:154-157) |
 | Fallback 0 % switches the fan off; hold minimum does not apply | measured (B:157-158) |
 | A fallback above 0 counts as running for the curve | measured (B:35-36) |
-| An override during a fallback | open. Model: not applied (F:238-246) |
-| Minimum above maximum | open. Coldplate refuses it (B:248); the formula would give less than the minimum |
+| With no value on sensor 16, scale 2000 leaves the fallback at 40% | measured (R:b10) |
+| Minimum above maximum: taken and used in the formula as it is, so the output falls as the controller rises. Minimum 60 %, maximum 40 %, controller 10.50 % gave 57.90 % | measured (R:b14). Coldplate refuses it (B:248) |
 
 | Source | Falls back |
 |---|---|
@@ -310,7 +329,7 @@ P:571; contradicted here).
 | Rule | Evidence |
 |---|---|
 | While on, a fan given more than 0 % with no speed signal gets 100 %, whatever it had before: standstill, stall, or switching it on with the fan standing | measured (B:137-140) |
-| Lasts until the speed signal shows, then the fan gets what was asked | measured (B:140-141) |
+| A boost can continue past the first nonzero RPM. At both 25% and 40% requested, the spare on output 8 showed flag `0x04` on four reports. RPM appeared in the third. The fifth showed the requested output. | measured (R:d10) |
 | The controller output shows what was asked all along; the output word shows 100 % | measured (B:141-142); model F:204-206, D:890 |
 | A new power asked meanwhile does not end it | measured (B:142) |
 | Status fan flags bit `0x04` while it acts | seen (P:71); measured (B:142-143) |
@@ -326,13 +345,14 @@ P:571; contradicted here).
 | Rule | Evidence |
 |---|---|
 | Speed word 0 rpm | seen on empty headers (B:433; X: fan 8) |
-| Flag `0x08` set 5 s after output rises without speed; gone at once with output back at 0 %. Measured at 10 %, 20.8 % and 20 % on an empty header | seen (P:71); measured (B:228-232) |
+| Flag `0x08` set 5 s after output rises without speed; gone at once with output back at 0 %. Measured at 10 %, 20.8 % and 20 % on an empty header, and from 1 % up (R:b1) | seen (P:71); measured (B:228-232; R:b1) |
+| A preset change or a mode switch with the output above 0 keeps the flag and its 5 s | measured (R:b1, R:b13) |
 | Flag set whether or not the speed alarm is on | measured (B:228-230) |
 | Start boost, if on, holds 100 % | measured (B:149) |
-| Speed alarm, if on: raised after about 5 s; none at 0 % | measured (B:220) |
-| Empty output 8 at 11 to 100 %: 12.15 to 12.16 V, 0 rpm in five single reports | measured (B:434) |
+| Speed alarm, if on: raised with the flag, after about 5 s; none at 0 %. Switched on while the flag is set: raised in the next report | measured (B:220; R:b17) |
+| Empty output 8 at 11 to 100 %: 12.15 to 12.16 V, 0 rpm in five single reports. 12.17 V in every report from 1 % to 58 %, 0 V at 0 % | measured (B:434; R:b1, R:b13, R:b14) |
 | Whether an empty header shows a small speed | open; streamdeck-aquacomputer reports about 148 rpm on an unconnected QUADRO output (B:433) |
-| Voltage swing on an empty header | open; the kernel driver's README says it may swing 0 to 12 V (reported, B:434) |
+| Voltage swing on an empty header | none in reports a second apart (measured, R:b1, R:b13, R:b14). Faster swings open; the kernel driver's README says it may swing 0 to 12 V (reported, B:434) |
 
 ## Output to speed, voltage, current, power, torque
 
@@ -374,9 +394,9 @@ The demo's current is far above X (61 mA against 3 to 13 mA at about 33 %).
 
 | Rule | Evidence |
 |---|---|
-| Fitting floors: out = min + floor(c × (max − min) / 10000) | measured: controller 6.67 % with limits 20 % and 60 % gave 22.66 %, not 22.67 % (B:35). Decoded from X: 30.80 % gives 32.87 % (32.876), 31.17 % gives 33.23 % (33.234), limits 3 % and 100 %. Seen: 30.19 % gave 32.28 % (P:82). Decoded from Coldplate's two recorded reports (`golden.md`, `status-01`, `status-02`), limits 3 % and 100 % assumed: all 13 fitted outputs are floored; 27.34 % gives 29.51 % (29.5198), 27.37 % gives 29.54 % (29.5489) |
-| Curve interpolation floors | decoded from X, one report: sensor 33.87 °C gives 30.80 % (30.804) and 31.17 % (31.180) |
-| Override arithmetic rounding | open |
+| Fitting truncates toward zero: out = min + trunc(c × (max − min) / 10000), a floor while min ≤ max | measured with minimum 60 % above maximum 40 %: controller 10.39 % gave 57.93 %, a floor would give 57.92 % (R:b14). Measured: controller 6.67 % with limits 20 % and 60 % gave 22.66 %, not 22.67 % (B:35). Decoded from X: 30.80 % gives 32.87 % (32.876), 31.17 % gives 33.23 % (33.234), limits 3 % and 100 %. Seen: 30.19 % gave 32.28 % (P:82). Decoded from Coldplate's two recorded reports (`golden.md`, `status-01`, `status-02`), limits 3 % and 100 % assumed: all 13 fitted outputs are floored; 27.34 % gives 29.51 % (29.5198), 27.37 % gives 29.54 % (29.5489) |
+| Curve interpolation truncates the signed change from the left point toward zero. A fall of 601 over 100 steps takes 6 off after one step | measured (R:b13), decoded from X for a rise |
+| Preset 3333 × 1.234 gave 4112. With offsets +7000 and −5000 at scale 1000 the output hit 10000 and 0 | measured (R:b9) |
 | The model works in f32 and rounds the reported words to nearest (F:218-285, D:890, 901) | differs from the device by 0.01 % at times |
 
 ## Controller sources
@@ -401,11 +421,11 @@ Whether the reported value and the controller's input include the offset:
 |---|---|
 | Host sends bulk packet `0x04` with 16 signed values and 16 unit bytes, about once a second | seen (P:341-352) |
 | The status report shows the value last supplied, whatever its unit | seen (P:63) |
-| A controller reads the number as 0.01 °C whatever the unit: 45 W acts as 0.45 °C | assumed (P:390-392; B:317) |
+| A controller reads the number as 0.01 °C | measured for units 3, 5 and 8 (R:b8), assumed for others |
 | `0x7FFF` neither clears nor renews: the sensor keeps its last value until its own 15 s are over | seen (P:401) |
 | No real value for 15.0 to 15.1 s: the sensor reports `0x7FFF`; a controller fed by it falls back | seen (P:400); measured (B:163) |
-| `0x8000` and `0x7FFE` are taken as values | assumed (P:402) |
-| What the device does with the unit byte | open; the host uses it for the decimal places (P:354-368) |
+| `0x8000` and `0x7FFE` are taken as values | measured (R:b8) |
+| Unit codes 3, 5 and 8 appear in status. For 3101 all three gave 5403 on the same curve | measured (R:b8) |
 | At power-on: no value | seen (X: all 16 read `0x7FFF`); measured (B:196-198) |
 
 Model (F:96-125, D:832): each value kept with an age; a real value sets age
@@ -429,7 +449,7 @@ others assumed). Channels 8 and 9 are the strips' brightness, scale only
 ```
 curve, target: lay((controller(source + input_offset) + output_offset) * scale / 1000)
 preset:        lay((preset + input_offset + output_offset) * scale / 1000)
-lay(x) = clamp(x, 0, 100 %)    # clamp assumed (model, F:220-224)
+lay(x) = clamp(trunc(x), 0, 100 %)    # R:b9
 then fitted between minimum and maximum as usual (not for a preset)
 ```
 
@@ -454,20 +474,20 @@ then fitted between minimum and maximum as usual (not for a preset)
 
 | Alarm | Switch bit at `0x650` | Raised for | After | Evidence |
 |---|---|---|---|---|
-| Speed, fan n | n−1 (0..7) | output above 0 % and no speed; none at 0 % | about 5 s | measured (B:220); seen bits (P:303) |
-| Temperature, sensor n | 8 + n−1 | value above the upper limit (signed 0.01 °C at `0x652 + 2n`) | about 2 s | measured (B:217) |
-| Temperature, sensor n | same | sensor not connected | within 3.5 s of its switch going on | measured (B:218; P:303) |
+| Speed, fan n | n−1 (0..7) | the no-speed flag `0x08`; none at 0 % | with the flag, about 5 s; in the next report if the flag is already set | measured (B:220; R:b17); seen bits (P:303) |
+| Temperature, sensor n | 8 + n−1 | value above the upper limit (signed 0.01 °C at `0x652 + 2n`) | about 2 s | measured (B:217; R:b18) |
+| Temperature, sensor n | same | sensor not connected | about 2 s | measured (R:b17) |
 | Flow | 12 | flow below the lower limit (0.1 l/h at `0x65A`) | open | measured without a flow meter only (B:219, 435) |
 
 | Rule | Evidence |
 |---|---|
-| Status `0x137`: alarms raised now, same bits as the switches | seen (P:89); flow bit assumed |
-| Status `0x13B`: raised at least once since the device started; stays set until its switch is turned off | seen (P:90); measured (B:222-224) |
-| No alarm changed any fan's or the pump's output | measured (B:225-226) |
+| Status `0x137`: alarms raised now, same bits as the switches | seen (P:89); bits 7, 8, 10, 11 measured (R:b17, R:b18); flow bit assumed |
+| Status `0x13B`: raised at least once since the device started; stays set until its switch is turned off | seen (P:90); measured (B:222-224; R:b17, R:b18) |
+| No alarm changed any fan's or the pump's output | measured (B:225-226; R:b17) |
 | An alarm drives the signal output | measured statement (B:226); the output itself not measured (B:432) |
-| Above the limit is strict (`>`) | assumed (model, F:312) |
+| Above the limit is strict (`>`) | assumed (model, F:312). R:b18 could not tell: the reading drifted below the limit |
 | Below the flow limit is strict (`<`) | assumed (model, F:319) |
-| Negative limits read signed | open (B:441); written signed (seen, P:304) |
+| Negative limits read signed: −1.00 °C (`FF 9C`) raised sensor 1's alarm at 32.8 °C | measured (R:b18); written signed (seen, P:304) |
 | Bits 13..15 | open; Coldplate treats a change there as unknown (P:303) |
 
 Model (F:288-325): `now` bit set at once when the condition holds;
@@ -521,6 +541,7 @@ with the file's profile number, 3.85 s later the save (seen, P:518).
 | A names write (feature `0x08`, whole report) takes effect at once | seen (P:314-315) |
 | Save: output report `02 00 00 00 02 00 00 00 00 34 C6` | seen (P:99-100) |
 | The kernel driver sends the same save as a feature report after each settings write | reported, from its source (P:105) |
+| The device acknowledges the save as feature report 2. The next status report shows the settings checksum | measured (R:b2). Persistence through power loss with this report type is open |
 | The Windows software saves 3.73 to 3.99 s after its last settings write, and when its window closes | seen (P:104) |
 | Coldplate saves 3.8 s after its last settings or names write | `session.rs` 4045, 4628; `coldplatectl` `main.rs` 1067. A:267-269 says names are saved at once; the code does not |
 | The save keeps settings and names through a power loss, but not always | seen (P:107-115) |
@@ -534,17 +555,19 @@ with the file's profile number, 3.85 s later the save (seen, P:518).
 | The computer's switch-off, restart and suspend to memory cut the device's 12 V on the computer measured | measured (B:192-197) |
 | Controller state at power-on (running, I sum, D memory) | open; model: running, all 0 |
 
-**Status `0x0F`, checksum of a saved copy** (seen, P:58). After a save it
-shows the checksum of the settings in force, 0.02 to 1.04 s later. After a
-write without a save it shows the checksum of the settings in force before
-that write, for each of a row of unsaved writes. The exact rule is open.
-Whether a write stores the settings before it: open. X: settings checksum
-`0x119C`, status `0x0F` `0x119C`. Coldplate warns when a save does not show
-within 5 s (A:371).
+**Status `0x0F`, settings checksum** (seen, P:58, measured,
+R:b1). After a save it shows the checksum of the settings in force, by the
+next report (see "Timing"). After a write without a save it shows the
+checksum of the settings in force before that write, for each of a row of
+unsaved writes: `119C`, `5C1F`, `8A9A` for three (R:b1). A names write
+leaves it (R:b1). Whether a write stores the settings before it: open. X:
+settings checksum `0x119C`, status `0x0F` `0x119C`. Coldplate warns when a
+save does not show within 5 s (A:371).
 
 ```
-on settings write: status_0x0F = crc(settings in force before the write)   # seen, rule open
+on settings write: status_0x0F = crc(settings in force before the write)   # measured
                    settings = new
+on names write:    status_0x0F unchanged                                    # measured
 on save:           flash = settings; names_flash = names
                    status_0x0F = crc(settings)    # in the next report
 ```
@@ -573,8 +596,9 @@ from these. The 7204 of P:61 (6 × 1200 + 4) fits four starts in that span.
 | Signed temperatures in channel fields, read signed | seen and measured (P:181-185) |
 | Unknown LED effects (`0x06`, `0x19`..`0x20`) are stored and read back unchanged, LEDs dark | reported by aqdctl (P:262) |
 | A settings or names report with a wrong checksum | open |
-| Mode above 10, source 21..`0xFFFE`, signal output above 3, profile outside 1..4, P/I/D above 32767 | open |
-| Minimum above maximum | open |
+| Mode above 10, source 21..`0xFFFE`, signal output above 3, profile outside 1..4, I or D above 32767 | open |
+| P above 32767 is stored as written and interpreted as signed | measured (R:b14) |
+| Minimum above maximum: stored and used as it is | measured (R:b14) |
 | Overflow instead of clamping in the target controller | measured (see above) |
 | Controller output kept 0..100 % | measured (B:51) |
 
@@ -604,7 +628,7 @@ B:377-378, 436).
 | `0x305` flags: `0x0002` = strips off. X: `0x0002` with the status still reporting 1000 and 10000 per strip | seen (P:203; X) |
 | Twelve 70-byte LED controller records, 0..5 strip 1, 6..11 strip 2; 90 LEDs per strip | seen (P:204, 213) |
 | Strip brightness override: channels 8, 9 of packet `0x0C`, scale only | seen for 8 (P:420-421) |
-| Sound packets `0x0A`, 51 bytes, 30.7 a second while a sound effect has a source; content open | seen (P:291-296) |
+| Sound packets `0x0A`, 51 bytes, about 31 a second during playback, six varying bytes on six controllers | seen (P:291-296, W, wire.md 9.3) |
 | AMBIENTpx keeps its settings on the computer | seen (P:260) |
 
 ## How the demo drives the model
@@ -637,27 +661,24 @@ Port of D:116-182, 805-943. Useful as a reproducible test environment.
 | How RGBpx effects look | B:436 |
 | Which switch of single colour and flame makes brightness follow the data source | B:437 |
 | How the device takes a limit away; name length of an LED controller; bar ends when dragged | B:438 |
-| Target to curve: does the curve run at once | B:439 |
 | Curve controller running after power-on | B:440 |
-| Negative alarm limits read signed | B:441 |
 | Factor D large enough to overflow | B:442 |
-| Whether control reports need 200 ms between them | B:443 |
+| Why a read 0 ms after a write was refused once, and why every feature request stalled after a write sent straight after another (`wire.md` 3) | R:b6 |
+| `>` or `>=` for the temperature alarm | R:b18 |
 | Override lost at power loss | B:185-187; P:429-430 |
-| Whether a write stores the settings before it; the exact `0x0F` rule | P:58 |
+| Whether a write stores the settings before it | P:58 |
 | Whether a names save was taken | P:335 |
 | Factory names (only `Fan 5 `..`Fan 8 `, `Sensor 1`, slot 25 a space seen) | P:333 |
 | Why the device twice came up with old settings | B:200-202 |
 | The flow unit and the flow as a controller source with a meter | P:67, 175-178 |
 | Temperature offsets read signed, and whether they apply to reports and controllers | P:125 |
 | Profile 4 | P:306 |
-| Alarm bits 10, 11 (sensors 3, 4) and the flow bit in the status | P:89, 303 |
+| The flow bit in the status | P:89, 303 |
 | Fans 2..7 setup records and channels 2, 4, 5, 6 beyond the mode | P:129-151 |
 | Override channels 0..6 and 9 | P:418-421 |
 | Strip brightness with a scale laid over | P:576 |
-| Sound packet content | P:575 |
+| Other sound bytes, effects and physical response | P:575, W |
 | Unknown byte `0x03` (`0x28`) and channel word +0x10 (`0x0001`) | P:122, 164 |
-| What the device does with the software sensor unit byte | P:354-392 |
-| Whether `0x8000` and `0x7FFE` are values | P:402 |
 | Releasing interface 0 straight after a bulk packet makes feature requests fail with `EPROTO` | reported by open-aqua (P:432-441); not seen here |
 
 ## Checked

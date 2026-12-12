@@ -49,7 +49,8 @@ python3 -m virtual_octo serve --usbredir 4000 --usbip 3300 \
 | `--settings FILE`, `--names FILE` | reports to start from instead of the dump |
 | `--fault NAME[=VALUE]` | a fault from the start (see below) |
 | `--serial AAAAA-BBBBB`, `--firmware N` | identity it reports |
-| `--interval SECONDS` | time between status reports (1) |
+| `--interval SECONDS` | seconds between reports, default 1.010 |
+| `--unpaced` | skip normal USB and HID reply delays for synthetic tests |
 | `--ready FILE` | gets the ports once every server listens |
 
 Missing folders for `--control` and `--state` are made. A bad option or
@@ -75,9 +76,9 @@ python3 -m virtual_octo ctl --control local/octo.sock restart off_ms=2000
 
 | Command | Does |
 |---|---|
-| `state` | settings, names, drive per fan, sensors, alarms, counters, faults, transports |
+| `state` | settings, names, drive per fan, sensors, alarms, last valid sound payload (`last-sound`), counters, faults, transports |
 | `events` | the last 400 events |
-| `env` | `water=°C` (`null` lets it drift), `drift=false`, `flow=l/h`, `sensorN=°C` or `none`, `fanN=fan:RPM`, `pump:RPM` or `empty`, `supply=V`, `pulses=N` |
+| `env` | `water=°C` (`null` lets it drift), `drift=false`, `flow=l/h`, `sensorN=°C` or `none`, `fanN=fan:RPM`, `pump:RPM`, `spare` or `empty`, `supply=V`, `pulses=N` |
 | `fault NAME on\|off` | with `targets=a,b`, `count=N`, `value=X`; a bad value or count is refused |
 | `clear` | every fault off |
 | `restart` | power cut, then power on after `off_ms` |
@@ -90,10 +91,29 @@ refused the command, and 2 when it cannot reach the simulator. A refused
 
 Faults: `garbage`, `slow`, `checksum`, `stall`, `hang`, `disconnect`,
 `firmware`, `silent`, `reject`, `short`, `long`, `serial`, `stale`,
-`old-settings`, `factory-names`, `eproto`, `halt`, `latency`. Targets:
-`status`, `settings`, `names`, `query`, `write-settings`, `write-names`,
-`save`, `sensors`, `overrides`, `sound`, `unknown`, `usb`, and the groups
-`reads` and `writes`.
+`old-settings`, `factory-names`, `eproto`, `halt`, `latency`, `busy`,
+`wedge`. Targets: `status`, `settings`, `names`, `query`,
+`write-settings`, `write-names`, `save`, `sensors`, `overrides`, `sound`,
+`unknown`, `usb`, and the groups `reads` and `writes`.
+
+`busy` stalls a settings or names read within `value` ms (5) of the reply
+to an accepted settings write. `wedge` counts gaps of at most `value` ms (100) between
+settings writes. The write after the first short gap succeeds. The one
+after the second hangs without changing RAM. Later feature requests and
+saves stall until a USB reset, detach, power cut or fault removal. Status
+reports continue. These are models of a single incident (R:b6 in
+`docs/spec/open-questions.md`). Its cause is open.
+
+## Checking against recordings
+
+Output 8 starts empty. To attach the fan model measured on firmware
+1021, use `env fan8=spare`. It has its own speed and current curves.
+Use `env fan8=empty` to remove it. Both commands affect the simulator only.
+
+`python3 -m bench.replay` checks 734 recorded observations offline.
+[Bench replay](bench/README.md#offline-replay) also compares Windows captures.
+See [the paired Windows runs](docs/windows-guest.md#physical-and-virtual-octo)
+for the scope of the comparison.
 
 ## A Linux guest
 
@@ -114,6 +134,33 @@ Over USB/IP, start the guest with `--usbip` and attach inside it:
 python3 vm/linux_guest.py ssh -- usbip --tcp-port 3300 attach -r 10.0.2.2 -b 99-1
 python3 vm/linux_guest.py ssh -- usbip detach -p 0
 ```
+
+## A Windows guest
+
+`vm/windows_guest.py` installs Windows 11 unattended and runs it as the
+user, without root or libvirt, with a software TPM and Secure Boot. Its
+files live in `local/win/`: Microsoft's evaluation ISO, and in `payload/`
+`OpenSSH-Win64.msi`, `dotnet10-desktop.exe`, `vc_redist.x64.exe` and the
+Windows software's installer. Setup also installs `dotnet7-desktop.exe`
+and `dotnet8-desktop.exe` when supplied. The unattended setup files contain
+the guest password. Keep the directory private.
+
+```sh
+python3 vm/windows_guest.py prepare --wait        # once, about 15 minutes
+python3 vm/windows_guest.py start
+python3 vm/windows_guest.py attach --port 4000 --pcap local/win/run.pcap
+python3 vm/windows_guest.py shot local/win/screen.png
+python3 vm/windows_guest.py click 103 391
+python3 vm/windows_guest.py ssh -- 'Get-PnpDevice -PresentOnly'
+python3 vm/windows_guest.py stop                  # unplugs the OCTO first
+```
+
+`job` runs a script on the desktop. `ssh` runs in a background session.
+`detach` releases the connection. The next `attach` uses the last port
+unless given a new one. `snapshot` and `revert` keep the stopped guest's
+disk, TPM and UEFI state together. `vm/usbpcap.py` can summarise a capture
+(`summary`), list transfers (`list`) or extract submitted reports and bulk
+writes with their completion status (`writes`). See `docs/windows-guest.md`.
 
 ## A Windows VM under libvirt
 

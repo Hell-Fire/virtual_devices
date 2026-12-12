@@ -18,6 +18,7 @@ the new simulator should keep, rewrite or add.
 | BEH | `Coldplate/docs/devices/octo-behaviour.md` |
 | FW | `Coldplate/crates/coldplate-ui/src/firmware.rs` (the `--demo` model) |
 | FIX | `virtual_OCTO/fixtures/octo-1021/` (serial already replaced) |
+| R | bench runs on the real OCTO, 12 Dec 2026, by test, as R:b1; reports in `local/bench/` (not tracked) |
 
 A number after a short name is a line, as `FAKE 412`.
 
@@ -143,7 +144,7 @@ header 8 empty.
 
 | Field | Fake | Device | Fix |
 |---|---|---|---|
-| `0x0F` saved checksum | changes only at a save (316) | also changes at an unsaved write, to the checksum in force before it (PROTO 58, seen on 2026-12-03); the exact rule is open | model both; keep the rule switchable |
+| `0x0F` saved checksum | changes only at a save (316) | also changes at an unsaved write, to the checksum in force before it (PROTO 58, seen on 2026-12-03; measured, R:b1); a names write leaves it | model the measured rule; `save-only` stays a host-test switch |
 | `0x1C` operating time | `operating + 1200 × floor(uptime / 1200)` from the dump base (213, 488); a restart resets `started`, so steps earned before it are lost and the value falls | a running total in 1200 s steps (PROTO 61, seen steps, assumed meaning); each start adds 1 modulo 1200 (decoded, `behaviour.md` "Operating seconds") | keep a running total that survives restarts; add 1 per start |
 | Output power rounding | `round(power × 100)` (502) | FIX fan 1: controller 3080, min 3 %, max 100 % gives 3287.6; the device reports 3287 (decoded: truncation; also all 13 fitted outputs of Coldplate's two recorded reports, `golden.md`) | truncate |
 | Controller rounding | `round(controller × 100)` (518), float curve (416-418) | FIX pump channel 7 at 33.87 °C: the curve gives 3117.99, the device reports 3117 (decoded, one report: truncation) | integer curve maths, truncating |
@@ -162,7 +163,7 @@ header 8 empty.
 | Settings write validation | accepts only 1631 bytes, good CRC, `0x0002` at `0x01` (300) | open: what the device does with a bad write | keep, mark assumed; make each check switchable |
 | A refused write | answered with status 0 all the same (741-745) | open | keep; record it |
 | Save validation | only the exact 11 bytes (313) | open whether the device checks the CRC or the bytes | keep, assumed |
-| Save as a feature report (SET_REPORT type 3, ID 2) | stalls (732-735) | the kernel driver sends it so after each write (PROTO 105, reported); report descriptor declares ID 2 as output only (FIX, seen) | accept it as a save, marked assumed |
+| Save as a feature report (SET_REPORT type 3, ID 2) | stalls (732-735) | the kernel driver sends this after each write (PROTO 105, reported). Acknowledgement and status checksum change measured (R:b2) | accept it as a save, persistence assumed |
 | Names at power loss | restores the last saved names (240) | an unsaved names write leaves factory names after a cut (PROTO 333, seen), and likely spoils earlier saved names (PROTO 334, assumed) | names invalid between a names write and the next save; factory names table |
 | Factory names | none | `Fan 5 `…`Fan 8 ` with a trailing space, `Sensor 1`, a space in slot 25 (PROTO 333, seen; factory assumed); others open | add the known ones; mark the rest open |
 | Settings from weeks before at a start | not modelled | seen twice (PROTO 110-115; BEH 200-207); cause open | add as a fault |
@@ -191,8 +192,8 @@ header 8 empty.
 | 3 % cycle | rough: rpm decays with 1.5 s time constant, snaps to 0 under 50 rpm (186-188) | boost, stop at 3 %, speed held about 3 s, boost again: about 6 s cycle (BEH 150, measured) | tune the header model |
 | Speed alarm | after 5 s without speed (468) | about 5 s (BEH 220, measured); FW raises at once (302) | keep 5 s |
 | Temperature alarm above limit | at once (471) | about 2 s (BEH 217, measured) | delay 2 s |
-| Temperature alarm, sensor absent | never: `None` skipped (471) | raised within 3.5 s of the switch (BEH 218, measured; PROTO 303); FW raises (312) | raise it |
-| Negative alarm limits | read signed (471) | written signed; read signed is open (PROTO 304; BEH 441) | keep, assumed |
+| Temperature alarm, sensor absent | never: `None` skipped (471) | raised 1.7 to 2.7 s after the switch (R:b17, measured; BEH 218; PROTO 303); FW raises (312) | raise it after 2 s |
+| Negative alarm limits | read signed (471) | written signed (PROTO 304); read signed (R:b18, measured) | keep |
 | Flow alarm | flow below limit (473) | the same (PROTO 89, assumed bit; BEH 219) | keep |
 | Signal output `0x64F` | not modelled | four modes (PROTO 302, seen as stored); behaviour not measured (BEH 432) | add its state to `state`, marked assumed |
 
@@ -203,7 +204,7 @@ header 8 empty.
 | Strip overrides (channels 8, 9) | stores offsets too; shows only the scale | scale only, offsets 0 (PROTO 420-421, seen for strip 1) | keep |
 | Bad CRC on `0x04` or `0x0C` | ignored, logged "refused" (343) | open | keep, assumed |
 | Units byte of `0x04` | ignored | the device keeps the number as sent (PROTO 63, seen) | keep |
-| Sound packet `0x0A` | counted when 51 bytes; no CRC check (340-341) | 51 bytes with CRC, 30.7 a second (PROTO 291-296, seen); content open | check the CRC; keep a rate counter |
+| Sound packet `0x0A` | counted when 51 bytes; no CRC check (340-341) | 51 bytes with CRC, about 31 a second during playback (PROTO 291-296, wire.md 9.3, seen) | check the CRC and keep the last payload |
 | Unknown bulk packet | its fault target falls back to `sensors` (750) | n/a | give it its own target |
 | RGBpx effects | settings bytes only | nothing to observe without LEDs (BEH 377-378) | keep; nothing more to add |
 | EPROTO after releasing interface 0 | not modelled | reported by open-aqua (PROTO 432-441) | add as a fault |
@@ -424,15 +425,11 @@ these sources (open): ISO hides only `/sys/class/hidraw` and
 
 ## Open points
 
-- The 178-byte MS OS 2.0 descriptor set (vendor request `0x07`, wIndex 7):
-  content not recorded anywhere.
 - Whether the device answers GET_REPORT of input report 1 on EP0.
-- Whether the device accepts a save sent as a feature report.
 - What the device does with a settings or names write of the wrong
   length, a bad CRC, or another value at `0x01`; and with a bad save.
 - What it does with `0x04` and `0x0C` packets with a bad CRC, a query of
   another length, two queries before a read, and a short bulk IN read.
-- The exact `0x0F` rule.
 - Factory names beyond the six seen; factory settings.
 - Undocumented status bytes listed above.
 - Strip brightness word and its link to `0x304`, `0x306` and the scale.

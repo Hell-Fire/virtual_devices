@@ -25,6 +25,9 @@ behaviour is out of scope here, except where it decides a byte.
 | `checksum.rs:n` | Coldplate `crates/coldplate-proto/src/checksum.rs` |
 | `dev/octo.rs:n`, `hidraw.rs:n`, `usbfs.rs:n` | Coldplate `crates/coldplate-device/src/<file>` |
 | `desc`, `rdesc`, `in01`, `f03`, `f08`, `lsusb`, `probe`, `uevent` | `fixtures/octo-1021/` files `usb-descriptors.bin`, `hid-report-descriptor-hidraw5.bin`, `input-01.bin`, `feature-03.bin`, `feature-08.bin`, `lsusb-v.txt`, `probe.txt`, `uevent-hidraw5.txt` |
+| `descriptors/` | `fixtures/octo-1021/descriptors/`: descriptors read from the real OCTO on 9 Dec 2026 |
+| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not tracked) |
+| `W` | `docs/windows-guest.md`, Windows 11 with the physical and virtual OCTO in separate guests |
 
 - Report fields are big-endian (P:23). USB descriptor fields are
   little-endian, as USB defines.
@@ -148,11 +151,12 @@ the control pipe (decoded).
 ### 1.4 String descriptors
 
 Texts are **seen** in lsusb and uevent. The bytes are UTF-16LE, as USB
-defines; they are not in the dump.
+defines, and **seen** in `descriptors/string0.bin` … `string5.bin`
+(`string3.bin` holds the made-up serial).
 
 | Index | Used by | Text | bLength |
 |---|---|---|---|
-| 0 | language list | **open**: not dumped. `0x0409` (English, US) is **assumed** | 4 if one ID |
+| 0 | language list | `0x0409` (English, US) only | 4 |
 | 1 | iManufacturer | `Aqua Computer GmbH & Co. KG` | 56 |
 | 2 | iProduct, iFunction, interface 0 | `OCTO` | 10 |
 | 3 | iSerialNumber | `10000-00001` (dump, replaced) | 24 |
@@ -165,12 +169,13 @@ defines; they are not in the dump.
 - Linux builds `HID_NAME` from strings 1 and 2 and `HID_UNIQ` from string 3
   (seen, uevent). Coldplate tells devices apart by `HID_UNIQ`
   (`hidraw.rs:52-57`, A:467).
-- Whether the device answers string `0xEE` (MS OS 1.0) is **open**.
+- The device answers string `0xEE` (MS OS 1.0) with `MSFT100`, vendor
+  code 7 (**seen**, `descriptors/`). Windows 11 did not ask for it (W).
 
 ### 1.5 BOS and MS OS 2.0
 
-lsusb printed a BOS. Its raw bytes are not in the dump. Rebuilt from
-lsusb's fields (decoded), 33 bytes:
+The BOS, 33 bytes, **seen** in `descriptors/bos.bin`; lsusb's fields
+agree:
 
 ```
 05 0F 21 00 01
@@ -188,12 +193,12 @@ lsusb's fields (decoded), 33 bytes:
 | bAltEnumCode | `00` | no alternate enumeration |
 
 Windows fetches the set with a vendor control request: `C0 07 00 00 07 00
-B2 00` (bmRequestType `0xC0`, bRequest 7, wValue 0, wIndex 7, wLength 178).
-That follows from the capability and Microsoft's MS OS 2.0 rules (decoded).
+B2 00` (bmRequestType `0xC0`, bRequest 7, wValue 0, wIndex 7, wLength 178)
+(**seen**, W).
 
-The 178 bytes are **open**: not dumped. They decide which Windows driver
-takes interface 0, and the Windows software needs interface 0 for its bulk
-packets. A standard layout fits 178 bytes exactly (**assumed**, size only):
+The 178 bytes are **seen** in `descriptors/msos20.bin`. They decide which
+Windows driver takes interface 0, and the Windows software needs interface
+0 for its bulk packets. Their layout:
 
 | Part | Bytes |
 |---|---|
@@ -203,7 +208,8 @@ packets. A standard layout fits 178 bytes exactly (**assumed**, size only):
 | compatible ID `WINUSB` | 20 |
 | registry property `DeviceInterfaceGUIDs`, REG_MULTI_SZ, one GUID | 10 + 42 + 80 = 132 |
 
-The GUID, and whether it is this layout at all, must come from the device.
+The GUID is `{99c4bbb0-e925-4397-afee-981cd0702166}`. Windows 11 bound
+interface 0 to WinUSB through this set, with no INF (W).
 
 ## 2. HID report descriptor
 
@@ -262,7 +268,7 @@ interface.
 | names read | control GET_REPORT | `A1 01 08 03 01 00 F5 03` | 1013 bytes, starting `08` | seen (P:314, f08) |
 | names write | control SET_REPORT | `21 09 08 03 01 00 F5 03` | 1013 bytes | seen (P:315) |
 | save, as Coldplate and the Windows software send it | control SET_REPORT, output | `21 09 02 02 01 00 0B 00` | 11 bytes | seen as an output report (P:100, P:104). Control pipe decoded: no interrupt OUT exists |
-| save, as the kernel driver sends it | control SET_REPORT, feature | `21 09 02 03 01 00 0B 00` | 11 bytes | reported (P:105, not tried by Coldplate). Report 2 is not a declared feature. What the device does with it is **open**; a simulator that takes it as a save does so by assumption |
+| save, as the kernel driver sends it | control SET_REPORT, feature | `21 09 02 03 01 00 0B 00` | 11 bytes | reported (P:105). Report 2 is not a declared feature. The device acknowledged it and updated `0x0F` (measured, R:b2) |
 | report descriptor | control GET_DESCRIPTOR | `81 06 00 22 01 00 xx xx` | 60 bytes | seen (rdesc). wLength as the host asks |
 | software sensors, overrides, sound, query | bulk OUT `0x02` | none | 51, 63, 51, 2 bytes, one packet each | seen (P:339-456) |
 | query answer | bulk IN `0x81` | none | 12 bytes, one short packet | seen (P:443-456) |
@@ -277,17 +283,35 @@ Host details:
   the interface has no interrupt OUT (`hidraw.rs:297-311`; decoded).
 - The device's GET_REPORT answer starts with the report ID (seen: f03 and
   f08 start `03` and `08`).
-- What the device does with a GET_REPORT whose wLength is not the report's
-  length is **open**. Answering `min(wLength, length)` bytes is **assumed**.
+- The Windows software asks the names report (1013 bytes) with wLength
+  1631 (seen, W). What the device does with a GET_REPORT whose wLength is
+  not the report's length is **open**. Answering `min(wLength, length)`
+  bytes is **assumed**; Windows took that answer (W).
+- A settings write took about 55 ms from submit to completion, a names
+  write about 35 ms, a settings read about 55 ms (measured, R:b1, R:b6).
 - What it does with a SET_REPORT of the wrong length, a wrong checksum, or a
   structure version other than 2 is **open**.
 - A settings or names write reads back as sent: Coldplate compares every
   byte after each write (`dev/octo.rs:170-187`, `dev/octo.rs:244-254`). No
   failure is recorded in the protocol notes (assumed from that).
 - Hosts space control reports 200 ms apart and wait 200 ms before a
-  read-back (A:278-279). Kernel driver and Coldplate do so. Whether the OCTO
-  refuses faster requests is **open**. Coldplate retries a read refused
-  with `EPIPE`, `EIO` or `EAGAIN` once (`hidraw.rs:353-361`, A:280).
+  read-back (A:278-279). Kernel driver and Coldplate do so. Coldplate
+  retries a read refused with `EPIPE`, `EIO` or `EAGAIN` once
+  (`hidraw.rs:353-361`, A:280).
+- Reads 100, 50 and 10 ms after a settings write were answered, 3 of 3
+  each, with the new settings. Of three reads 0 ms after, one was refused
+  with `EPIPE` in 4.3 ms (measured, R:b6). The Coldplate service also read
+  the device then, so the cause is **open**.
+- In one run (R:b6) two settings writes 56 ms apart (output 8 at 13 % and
+  14 %) were both taken; a read 200 ms later showed the second. The device
+  then answered a settings read and took a third write (15 %). The next
+  write (16 %), sent straight after it, was not taken. A control request
+  hung for 5 s (`ETIMEDOUT`); the timing fits that 16 % write. After that
+  every feature GET and SET failed with `EPIPE`, settings and names alike.
+  Status reports and control went on; the start count stayed. Only
+  unplugging the USB lead, with the 12 V on, cleared it. RAM then held the
+  15 % write, checksum `2B45` (`local/bench/after-replug-03.bin`). Seen
+  once; trigger and cause **open**.
 - Releasing interface 0 straight after a bulk packet made the next hidraw
   feature requests fail with `EPROTO` (**reported** by open-aqua, P:432-441).
   Not seen by Coldplate.
@@ -351,7 +375,7 @@ Signed fields are two's complement. "No value" is `0x7FFF` (P:62).
 | `0x20` | 29 | live; `0x21` + 2n (n = 0..7) fan n's current in 0.5 mA, the rest unknown | see 5.4 | decoded hint; rest open |
 | `0x3D` + 2n | 2 | temperature sensor n (0..3), 0.01 °C, signed (assumed); `0x7FFF` not connected | `0D 3B` = 33.87 °C, then `7F FF` × 3 | seen (P:62) |
 | `0x45` + 2n | 2 | software sensor n (0..15), the number last sent, any unit; `0x7FFF` none | `7F FF` × 16 | seen (P:63) |
-| `0x65` | 16 | unknown | all `00` | open. The QUADRO keeps software sensor units right after its 16 software sensors (Q:72), so units are a candidate (assumed, never seen non-zero here) |
+| `0x65` | 16 | software sensor unit bytes | all `00` | measured on the last slot (R:b8), other slots assumed |
 | `0x75` | 2 | supply voltage, 0.01 V | `04 C0` = 12.16 V | seen (P:64) |
 | `0x77` | 2 | current of all fans, mA | `00 1E` = 30 | seen (P:65) |
 | `0x79` | 2 | power of all fans, 0.01 W | `00 20` = 0.32 W | seen (P:66) |
@@ -437,7 +461,7 @@ Words `0x137` and `0x13B` (P:89-90):
 | Bit | Alarm |
 |---|---|
 | 0..7 | fan 1..8 speed |
-| 8..11 | temperature sensor 1..4 |
+| 8..11 | temperature sensor 1..4 (8, 10, 11 measured, R:b17, R:b18) |
 | 12 | flow (assumed: never read during a flow alarm) |
 | 13..15 | **open**; 0 |
 
@@ -474,27 +498,34 @@ floor(word / 2) equals the current in 30 of the 32 slots; both misses
 (test 1, fans 4 and 6) are 1 off. Fan 7 turns at 929 rpm with 0 mA, and its
 word is 0: the words follow current, not speed.
 
-Still unknown, and live: `0x20` (1 or 2), `0x31..0x32` and `0x39..0x3A`.
+In 300 reports, the word at `0x31` tracked temperature 1 inversely.
+At 32.13 °C it was about 38056. At 33.87 °C the dump gives 37039.
+The reading varies at a fixed temperature. Its exact meaning is open (R:a14).
+
+Still unknown and live are `0x20` (1 or 2) and `0x39..0x3A`.
 `0x33..0x37` read −35, −34, −33 and change once in four reports.
 Meaning **open**.
 
 The simulator writes the words at `0x21` + 2n from each fan's current in
 0.5 mA, and the current field (fan base + 4) as word / 2, floored. It
-copies the other bytes from the dump, so they stay still where the device
-changes them.
+interpolates `0x31` over the measured range. The remaining unknown
+bytes come from the dump.
 
-### 5.5 The saved-settings checksum at `0x0F`
+### 5.5 The settings checksum at `0x0F`
 
-All **seen** (P:58) unless marked.
+All **seen** (P:58) and **measured** (R:b1, R:b2) unless marked.
 
 | Event | `0x0F` afterwards |
 |---|---|
-| save after a write | the written settings' checksum, 0.02 to 1.04 s after the save (578 of 583 recorded writes) |
+| save after a write | the written settings' checksum, 0.02 to 1.04 s after the save (578 of 583 recorded writes); in the first status report after the save (R:b1, R:b2: 0.5 s there, set by the harness's timing; restores 0.96 to 1.01 s) |
 | write without a save | the checksum of the settings in force before that write (firmware 1021, a row of unsaved writes) |
+| names write | unchanged (measured, R:b1) |
 | save after unsaved writes | the checksum in force |
 | firmware 1019 | `0x0000` in one report (**reported**); whether it fills it after a save is **open** |
 
-The exact rule is **open**. In the dump it equals the settings' checksum.
+In the dump it equals the settings' checksum. The same value can follow
+two identical unsaved writes. Persistence through a power cut after a
+feature 2 save is **open**.
 
 ## 6. Settings report `0x03`
 
@@ -554,7 +585,7 @@ bytes from base = `0x5B + 85n`. Bases: `0x5B 0xB0 0x105 0x15A 0x1AF 0x204
 | +0x00 | 2 | power preset, 0.01 % |
 | +0x02 | 2 | source: 0..3 temperature sensor 1..4, 4 flow, 5..20 software sensor 1..16, `0xFFFF` none (P:157) |
 | +0x04 | 2 | target temperature, s16 |
-| +0x06 | 2 | P |
+| +0x06 | 2 | P, signed 16-bit (measured with positive and negative errors, R:b14) |
 | +0x08 | 2 | I |
 | +0x0A | 2 | D |
 | +0x0C | 2 | reset time, 0.1 s |
@@ -585,7 +616,12 @@ Dump:
 | D | as C | 500 501 516 557 641 782 996 1300 1710 2244 2918 3749 4755 5954 7363 9000 |
 
 Values like 3229 and 8059 are one unit low. The Windows software's float
-round trip does that (assumed, P:550-553). The device stores them as written.
+round trip does that (assumed, P:550-553; seen, W: a write lowered two
+more points by 0.01 %). The device stores them as written.
+
+P above 32767, curve points out of order or sharing a temperature, and a
+minimum above the maximum (6.2) are stored and read back as written
+(measured, R:b13, R:b14).
 
 ### 6.4 Gap after the channels
 
@@ -691,7 +727,7 @@ byte). `34 C6` is the checksum of bytes 1..8.
 |---|---|---|---|
 | the Windows software | output report | when its window closes; 3.73 to 3.99 s after its last settings write | seen (P:104) |
 | Coldplate | output report, hidraw `write()` | 3.8 s after a write (`dev/octo.rs:21, 190-192`) | seen |
-| kernel driver | feature report | straight after each settings write | reported (P:105) |
+| kernel driver | feature report | straight after each settings write | reported (P:105). Acknowledgement and checksum change measured separately (R:b2) |
 
 What the device does with other bytes in a report `0x02` is **open**. It
 writes no answer.
@@ -720,9 +756,10 @@ checksum at `0x3F3` (P:314-324, `names.rs:10-39`). Written whole. **seen**
 - Slot k at `0x003 + 24k`. Text ends at the first `00`; every byte after it
   in the slot is `00` in the dump (decoded).
 - Coldplate writes printable ASCII only, at most 23 characters, so a `00`
-  always follows (`names.rs:13, 209-220`). Whether the device needs that
-  `00`, and which bytes the Windows software writes beyond ASCII, is
-  **open**.
+  always follows (`names.rs:13, 209-220`). The device needs no `00`: 24
+  letters, and `C3 A4`, read back as sent (measured, R:b20).
+- The Windows software writes Latin-1, one byte a character: `ü` as `FC`
+  (seen, W). How it shows a 24-byte name is **open**.
 - After a power cut without a save, the device came back with `Fan 5 `,
   `Fan 6 `, `Fan 7 `, `Fan 8 ` (trailing space), `Sensor 1`, and a single
   space in slot 25. These are the factory names (assumed, P:333).
@@ -737,7 +774,7 @@ The first byte selects the packet. **seen** (P:339-456) unless marked.
 |---|---|---|---|
 | `0x04` software sensors | 51 | none | once a second while a software sensor has a source (1.00 to 1.02 s apart; 0.91 to 1.36 s at the extremes) |
 | `0x0C` overrides | 63 | none | at its start and whenever a value changes |
-| `0x0A` sound | 51 | none | 30.7 a second while an LED controller has a sound effect and a source |
+| `0x0A` sound | 51 | none | about 31 a second during playback (9.3) |
 | `0xC8` device query | 2 | 12 bytes on `0x81` | before each profile switch |
 
 What the device does with another selector, a wrong length or a wrong CRC
@@ -771,8 +808,8 @@ is **open**. That it sends nothing on `0x81` except the query answer is
 - Device side (seen, P:394-402; B:163): a value shows at `0x45 + 2n` from
   the next status report. After 15.0 to 15.1 s with no value it shows
   `0x7FFF`. `0x7FFF` does not renew the 15 s. `0x8000` and `0x7FFE` count
-  as values (assumed).
-- The status report keeps the number, not the unit (P:390-392).
+  as values (measured on sensor 16, R:b8).
+- Status echoes units at `0x65 + n`. Sensor 16 showed 3, 5 and 8 at `0x74` and cleared it on expiry (R:b8).
 
 Recorded packets (seen, `bulk.rs:147-175`):
 
@@ -809,8 +846,12 @@ Three blocks of ten s16 words, one word per channel (P:404-421,
 
 ### 9.3 Sound `0x0A`
 
-51 bytes: `0x0A`, 48 data bytes, checksum of bytes 1..48. Every data byte
-was 0 in the recording: the VM had no sound. Meaning **open** (P:291-296).
+The 51 bytes are `0x0A`, 48 data bytes and the checksum of bytes 1..48.
+The first recording was silent (P:291-296). With sound bars on controllers
+1–5 and 7, bytes 1, 5, 9, 13, 17 and 25 changed (**seen**, W). Bytes 1 and
+5 tracked left and right volume. Byte 25 tracked combined volume.
+A four-byte slot per controller is **assumed**. The other bytes and the
+physical response are **open**. See [tones](../windows-guest.md#sound-bars-on-the-virtual-octo).
 
 ### 9.4 Device query `C8 64`
 
@@ -855,8 +896,7 @@ The simulator sends these as the dump has them.
 | status | `0x01` | 2 | `00 02` | constant in 4 reports |
 | status | `0x09` | 4 | `00 01 00 65` | constant |
 | status | `0x11` | 3 | `00 01 00` | constant |
-| status | `0x20`, `0x31` | 1, 12 | 5.4 | change; `0x21..0x30` decoded as fan currents |
-| status | `0x65` | 16 | `00` × 16 | units candidate |
+| status | `0x20`, `0x33` | 1, 10 | 5.4 | live bytes. `0x31` follows sensor 1 |
 | status | fan +12 bits 0, 1, 4..7 | bits | 0 | |
 | status | `0x135` | 2 | `00 00` | |
 | status | `0x139` | 2 | `00 00` | |
@@ -869,17 +909,15 @@ The simulator sends these as the dump has them.
 | names | slot 25 | 24 | `00` × 24 | role unknown |
 | save | bytes 1..8 | 8 | `00 00 00 02 00 00 00 00` | fixed |
 | query answer | 10 | 2 | `00 00` | |
-| sound `0x0A` | 1..48 | 48 | never non-zero | |
+| sound `0x0A` | 1..48 except 1, 5, 9, 13, 17, 25 | 42 | zero in the tone recordings | 9.3 |
 | query | byte 0 | 1 | `C8` | |
-| USB | BOS MS OS 2.0 set | 178 | not dumped | needed for Windows |
-| USB | string 0 | | not dumped | LANGID |
 
 ## Checked
 
 Checked by the completeness critic on 2026-12-09.
 
-- Section 3: the kernel driver's feature 2 save was marked "assumed" to
-  be taken. P:105 says it was not tried; it is open. Fixed.
+- Section 3: P:105 had no test of the kernel driver's feature 2 save.
+  R:b2 later confirmed the acknowledgement and checksum change.
 - 6.3: the one-unit-low curve values rest on an assumption in P:550-553.
   Marked.
 - `0x1C`: +1 per start added from three reports.

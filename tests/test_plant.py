@@ -66,6 +66,13 @@ class FanTest(unittest.TestCase):
             self.assertAlmostEqual(rpm, full / 2, delta=5)
         self.assertEqual(rpms[7], 0)
 
+    def test_default_fans_follow_the_measured_speeds(self):
+        plant = Plant()
+        plant.set_environment({"headers": {"2": "fan:2000"}})
+        run(plant, 30000, [2669] * 6 + [0, 0])
+        for fan, rpm in zip(plant.readings().fans, (455, 534, 377, 362, 377, 371)):
+            self.assertAlmostEqual(fan.rpm, rpm, delta=4, msg="R:a14 with a custom fan on output 2")
+
     def test_currents_and_powers_at_32_87_percent_match_the_dump(self):
         plant = Plant()
         powers = [3287] * 6 + [3323, 0]

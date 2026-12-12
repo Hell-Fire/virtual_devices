@@ -330,11 +330,11 @@ Colours: `00FF00` → `01 FF FF FF`, `0000FF` → `03 FF FF FF`, `FFFFFF` →
 ## Open points
 
 - Whether the settings-field tests use the values recorded or only the recorded positions. The protocol notes name other values: for example, sensor 2's limit was seen at 62.5 °C (`0x186A`), but the test uses 45.00 (`11 94`). The recordings are not in the repository.
-- The status bytes listed as unexplained above: `0x01`, `0x09`..`0x0C`, `0x11`..`0x13`, `0x20`, `0x31`..`0x3C`, `0x65`..`0x74`, `0x135`, `0x139`, `0x13D`..`0x146`. A simulator must send something there. The two recorded reports are the only guide. `0x21`..`0x30` fit fan currents in 0.5 mA (`wire.md` 5.4).
+- The status bytes listed as unexplained above: `0x01`, `0x09`..`0x0C`, `0x11`..`0x13`, `0x20`, `0x31`..`0x3C`, `0x65`..`0x74`, `0x135`, `0x139`, `0x13D`..`0x146`. A simulator must send something there. Later measurements link `0x31` to sensor 1 and `0x74` to the unit of software sensor 16 (`wire.md` 5). `0x21`..`0x30` fit fan currents in 0.5 mA (`wire.md` 5.4).
 - Why fan 7 shows speed with 0 mA and 0 W.
 - The device-answer bytes 10..11 and whether the profile byte follows `0x65C` at once. The test's profile 2 may be made up.
 - The colour gradient default flags `0x0007`. The notes give only `0x08` and `0x10` for this effect.
-- The sound packet `0x0A` (51 bytes). No test has its bytes; the 48 data bytes are open.
+- The Coldplate vectors omit sound packet `0x0A`. The simulator's `tests/test_device.py` uses two [tone recordings](../windows-guest.md#sound-bars-on-the-virtual-octo). The physical response is open.
 - The settings report the device holds from the factory. `led-factory-colour-sequence` is named "factory", but the notes say the factory state was never read.
 - How the device answers a settings or names write with a bad CRC or a wrong length. No test covers it.
 - The HID report descriptor, USB descriptors and the 1013-byte names dump are not in Coldplate's tests. They are in `fixtures/octo-1021/`.

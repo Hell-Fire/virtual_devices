@@ -6,7 +6,7 @@ from virtual_octo.firmware import (
     NEUTRAL, Drive, Firmware, Gains, Override, SoftwareSensors, TargetController, on_curve,
 )
 from virtual_octo.plant import FanReading, Plant, Readings
-from virtual_octo.reports import Channel, FanSetup, Settings
+from virtual_octo.reports import Channel, FanSetup, Settings, sealed
 
 PRESET, TARGET, CURVE = 0, 1, 2
 NONE = 0xFFFF
@@ -84,6 +84,34 @@ def dump_settings() -> Settings:
                     raw[0x304], u16(raw, 0x305), raw[0x64F], u16(raw, 0x650),
                     tuple(s16(raw, 0x652 + 2 * n) for n in range(4)), u16(raw, 0x65A), raw[0x65C],
                     u16(raw, 0x65D))
+
+
+OUTPUT_8, OUTPUT_8_SETUP = 0x2AE, 0x51
+
+
+def bench(edits: dict[int, bytes]) -> Settings:
+    raw = bytearray(fixture("feature-03.bin"))
+    for offset, data in edits.items():
+        raw[offset:offset + len(data)] = data
+    return Settings.parse(sealed(bytes(raw)))
+
+
+def be16(value: int) -> bytes:
+    return (value & 0xFFFF).to_bytes(2, "big")
+
+
+def bench_target(target: int, p: int = 1400, minimum: int = 300, maximum: int = 10000) -> Settings:
+    return bench({OUTPUT_8 - 1: bytes([TARGET]), OUTPUT_8 + 2: be16(0), OUTPUT_8 + 4: be16(target),
+                  OUTPUT_8 + 6: be16(p), OUTPUT_8 + 8: be16(0), OUTPUT_8 + 10: be16(0),
+                  OUTPUT_8 + 14: be16(0), OUTPUT_8_SETUP + 1: be16(minimum), OUTPUT_8_SETUP + 3: be16(maximum)})
+
+
+def bench_curve(t: int, mode: int = CURVE) -> Settings:
+    edits = {OUTPUT_8 - 1: bytes([mode]), OUTPUT_8: be16(0), OUTPUT_8 + 2: be16(0), OUTPUT_8 + 18: be16(t + 400)}
+    for i in range(16):
+        edits[OUTPUT_8 + 0x14 + 2 * i] = be16(t - 1000 + 100 * i)
+        edits[OUTPUT_8 + 0x34 + 2 * i] = be16(0 if i <= 4 else (i - 4) * 900)
+    return bench(edits)
 
 
 class Run:
@@ -501,12 +529,38 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(run.firmware.alarms_now, 0x100)
         self.assertEqual(run.firmware.sensed.temperatures[0], 4500)
 
-    def test_temperature_alarm_for_a_sensor_not_connected_within_3_5_s_of_its_switch(self):
+    def test_temperature_alarm_for_a_sensor_not_connected_between_1_69_and_2_69_s(self):
+        for bit in (0x400, 0x800):
+            run = Run()
+            run.for_ms(10_000, settings(), water(3000))
+            s = settings(alarm_switches=bit)
+            run.for_ms(1700, s, water(3000))
+            self.assertEqual(run.firmware.alarms_now, 0, "R:b17: clear at 1.69 s")
+            run.for_ms(1000, s, water(3000))
+            self.assertEqual((run.firmware.alarms_now, run.firmware.alarms_seen), (bit, bit), "R:b17: 2.69 s")
+            run.tick(settings(), water(3000))
+            self.assertEqual((run.firmware.alarms_now, run.firmware.alarms_seen), (0, 0))
+
+    def test_negative_limit_is_signed(self):
+        s = bench({0x650: be16(0x100), 0x652: bytes.fromhex("ff9c")})
+        self.assertEqual(s.temperature_limits[0], -100)
         run = Run()
-        run.for_ms(10_000, settings(), water(3000))
-        s = settings(alarm_switches=0x200)
-        run.for_ms(3500, s, water(3000))
-        self.assertEqual(run.firmware.alarms_now, 0x200)
+        run.for_ms(1800, s, water(3284))
+        self.assertEqual(run.firmware.alarms_now, 0, "R:b18: clear at 1.79 s")
+        run.for_ms(1000, s, water(3284))
+        self.assertEqual(run.firmware.alarms_now, 0x100, "R:b18: 2.79 s")
+
+    def test_speed_alarm_switched_on_at_a_standing_fan_raises_at_once_and_changes_nothing(self):
+        preset = settings(channels={7: channel(preset=1000)})
+        run = Run()
+        standing = readings(turning=(False,) * 8)
+        run.for_ms(8000, preset, standing)
+        self.assertEqual(run.firmware.flags[7], 0x08)
+        drives = run.tick(replace(preset, alarm_switches=0x80), standing)
+        self.assertEqual((run.firmware.alarms_now, run.firmware.alarms_seen), (0x80, 0x80), "R:b17")
+        self.assertEqual((drives[7].controller, drives[7].output), (1000, 1000))
+        run.tick(preset, standing)
+        self.assertEqual((run.firmware.alarms_now, run.firmware.alarms_seen, run.firmware.flags[7]), (0, 0, 0x08))
 
     def test_seen_alarms_stay_until_their_switch_goes_off(self):
         s = settings(alarm_switches=0x200)
@@ -554,6 +608,36 @@ class FirmwareTest(unittest.TestCase):
         self.assertTrue(run.firmware.signal)
         run.tick(s, water(3000))
         self.assertFalse(run.firmware.signal)
+
+
+class BenchTest(unittest.TestCase):
+    def test_target_then_curve_below_startup_keeps_running(self):
+        run = Run()
+        self.assertEqual(run.fan(bench_target(3132), water(3332), 7), (1093, 1360), "R:b13 step 1")
+        self.assertEqual(run.fan(bench_curve(3332), water(3332), 7), (5400, 5538), "R:b13 step 2")
+        self.assertEqual(run.fan(bench_curve(3332), water(3331), 7), (5391, 5529), "R:b13 step 2")
+
+    def test_follow_then_curve_below_startup_keeps_running(self):
+        run = Run()
+        self.assertEqual(run.fan(bench({}), water(3332), 7), (0, 0), "R:b13 step 3")
+        self.assertEqual(run.fan(bench_curve(3332, mode=5), water(3332), 7), (2857, 3071), "R:b13 step 4")
+        self.assertEqual(run.fan(bench_curve(3332), water(3331), 7), (5391, 5529), "R:b13 step 5")
+
+    def test_preset_0_then_curve_below_startup_stays_stopped(self):
+        run = Run()
+        run.tick(bench({}), water(3322))
+        self.assertEqual(run.fan(bench_curve(3332), water(3322), 7), (0, 0), "B:37-38")
+
+    def test_p_above_32767_gives_0_above_the_target(self):
+        for p in (0x8000, 0xFFFF):
+            s = bench_target(3107, p=p)
+            self.assertEqual(s.channels[7].p, p - 0x10000, "read signed: the model's choice")
+            self.assertEqual(Run().fan(s, water(3308), 7), (0, 0), f"R:b14 P {p:#x}")
+
+    def test_minimum_above_maximum_fits_and_truncates_toward_zero(self):
+        s = bench_target(3107, minimum=6000, maximum=4000)
+        for sensor, pair in ((3299, (1050, 5790)), (3297, (1039, 5793)), (3294, (1022, 5796))):
+            self.assertEqual(Run().fan(s, water(sensor), 7), pair, "R:b14")
 
 
 class BoostCycleTest(unittest.TestCase):

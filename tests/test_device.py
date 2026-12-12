@@ -21,6 +21,8 @@ GET_NAMES = bytes.fromhex("a10108030100f503")
 SET_NAMES = bytes.fromhex("210908030100f503")
 SAVE_OUTPUT = bytes.fromhex("2109020201000b00")
 SAVE_FEATURE = bytes.fromhex("2109020301000b00")
+PRESET_FAN_8 = 0x2AE
+SLOT_FAN_8 = 0x0AB
 
 
 def vector(name: str) -> bytes:
@@ -32,6 +34,12 @@ def with_vector(report: bytes, name: str) -> bytes:
     for item in VECTORS[name]["fields"]:
         offset, value = int(item["offset"], 16), bytes.fromhex(item["hex"])
         changed[offset:offset + len(value)] = value
+    return sealed(bytes(changed))
+
+
+def edited(report: bytes, offset: int, data: bytes) -> bytes:
+    changed = bytearray(report)
+    changed[offset:offset + len(data)] = data
     return sealed(bytes(changed))
 
 
@@ -80,6 +88,7 @@ class Host:
 class DeviceCase(unittest.TestCase):
     def make(self, **options) -> tuple[ManualClock, Device, Host]:
         clock = ManualClock()
+        options.setdefault("status_period_ms", 1000)
         device = Device(clock, Options(**options))
         self.addCleanup(device.close)
         return clock, device, Host(device)
@@ -129,6 +138,13 @@ class Enumeration(DeviceCase):
 
 
 class StatusReports(DeviceCase):
+    def test_sensor_word_in_physical_recordings(self):
+        clock, device, host = self.make()
+        for temperature, word in [(32.13, 38056), (33.35, 37347), (33.87, 37039), (47, 37039)]:
+            device.plant.set_environment({"water": temperature})
+            clock.advance(1000)
+            self.assertEqual(u16(b"".join(host.status_packets()), 0x31), word)
+
     def test_first_report_one_period_after_power_on_in_six_packets(self):
         clock, device, host = self.make()
         clock.advance(975)
@@ -146,7 +162,7 @@ class StatusReports(DeviceCase):
         self.assertEqual(u32(report, 0x14), 10)
         dumped = fixture("input-01.bin")
         self.assertEqual(report[0x20], dumped[0x20], "wire.md 5.4: replayed")
-        self.assertEqual(report[0x31:0x3D], dumped[0x31:0x3D], "wire.md 5.4: replayed")
+        self.assertEqual(report[0x33:0x3D], dumped[0x33:0x3D], "wire.md 5.4: replayed")
         halves = [u16(report, 0x21 + 2 * n) for n in range(8)]
         currents = [u16(report, base + 4) for base in (0x7D, 0x8A, 0x97, 0xA4, 0xB1, 0xBE, 0xCB, 0xD8)]
         self.assertEqual([h // 2 for h in halves], currents, "wire.md 5.4: words follow fan current")
@@ -256,10 +272,13 @@ class Reports(DeviceCase):
 
     def test_kernel_save_as_feature_two(self):
         clock, device, host = self.make()
-        written = with_vector(DUMP_SETTINGS, "settings-fan8-preset")
+        written = edited(DUMP_SETTINGS, PRESET_FAN_8, (100).to_bytes(2, "big"))
         device.control(SET_SETTINGS, written)
+        clock.advance(400)
         self.assertEqual(device.control(SAVE_FEATURE, vector("save-01")).kind, OK)
         self.assertEqual(device.memory.flash.settings, written)
+        clock.advance(600)
+        self.assertEqual(u16(host.status(), 0x0F), 0x5C1F, "R:b2: the RAM checksum by the next report")
 
     def test_feature_two_stalls_when_ruled_out(self):
         clock, device, host = self.make(rules=Rules(feature_save=False))
@@ -271,6 +290,15 @@ class Reports(DeviceCase):
         self.assertEqual(device.control(SET_NAMES, written).kind, OK)
         self.assertEqual(device.control(GET_NAMES).data, written)
         self.assertEqual(parse_names(written)[7], "Header 8 xy")
+
+    def test_names_are_kept_as_sent(self):
+        clock, device, host = self.make()
+        for slot, text in ((b"ABCDEFGHIJKLMNOPQRSTUVWX", "ABCDEFGHIJKLMNOPQRSTUVWX"),
+                           (b"Fan 8 \xc3\xa4".ljust(24, b"\0"), "Fan 8 \xc3\xa4")):
+            written = edited(DUMP_NAMES, SLOT_FAN_8, slot)
+            self.assertEqual(device.control(SET_NAMES, written).kind, OK)
+            self.assertEqual(device.control(GET_NAMES).data, written, "R:b20")
+            self.assertEqual(parse_names(written)[7], text)
 
     def test_refused_write_is_acknowledged_and_kept_out(self):
         clock, device, host = self.make()
@@ -335,6 +363,23 @@ class Bulk(DeviceCase):
         clock.advance(1000)
         self.assertEqual(host.status()[0x11D:0x123], bytes.fromhex("0064006407d0"))
         self.assertEqual(device.state()["overrides"][7], [100, 100, 2000])
+
+    def test_windows_sound_payload_and_rejected_crc(self):
+        clock, device, host = self.make()
+        packet = b"\x0a\xe1" + bytes(47) + b"\xad\x67"
+        self.assertIsNone(device.state()["last-sound"])
+        self.assertEqual(device.bulk_out(2, packet).kind, OK)
+        device.bulk_out(2, packet[:-1] + b"\0")
+        self.assertEqual(device.state()["last-sound"], [225] + [0] * 47, "W, volume left, 12 Dec 2026")
+        self.assertEqual(device.counters["sound"], 1)
+        stereo = bytes.fromhex(
+            "0a e1000000 e1000000 00000000 ec000000 ec000000 00000000"
+            " e1000000 00000000 00000000 00000000 00000000 00000000 72ff"
+        )
+        self.assertEqual(device.bulk_out(2, stereo).kind, OK)
+        self.assertEqual(device.state()["last-sound"], list(stereo[1:-2]), "W, stereo 1 kHz, 12 Dec 2026")
+        device.restart()
+        self.assertIsNone(device.state()["last-sound"])
 
     def test_sound_unknown_and_bad_packets(self):
         clock, device, host = self.make()
@@ -433,6 +478,116 @@ class Faults(DeviceCase):
         clock.advance(525)
         self.assertEqual(device.control(GET_SETTINGS).kind, OK)
 
+    def test_busy_refuses_a_read_straight_after_a_settings_write(self):
+        clock, device, host = self.make(faults=[("busy", None)])
+        written = edited(DUMP_SETTINGS, PRESET_FAN_8, (100).to_bytes(2, "big"))
+        self.assertEqual(device.control(GET_SETTINGS).kind, OK)
+        write = device.control(SET_SETTINGS, written)
+        self.assertEqual(write.kind, OK)
+        clock.advance(write.delay_ms)
+        self.assertEqual(device.control(GET_SETTINGS).kind, STALL, "R:b6: 0 ms refused")
+        clock.advance(10)
+        self.assertEqual(device.control(GET_SETTINGS).data, written, "R:b6: 10 ms answered")
+
+    def test_rejected_and_invalid_writes_do_not_count_towards_busy_or_wedge(self):
+        clock, device, host = self.make(faults=[("busy", None), ("wedge", None)])
+        device.faults.set("reject", count=1)
+        bad = DUMP_SETTINGS[:-1] + bytes([DUMP_SETTINGS[-1] ^ 1])
+        for data in (DUMP_SETTINGS, bad):
+            self.assertEqual(device.control(SET_SETTINGS, data).kind, OK)
+            self.assertEqual(device.control(GET_SETTINGS).data, DUMP_SETTINGS)
+        for _ in range(2):
+            self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, OK)
+        self.assertEqual(device.control(SET_SETTINGS, bad).kind, OK)
+        self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, HANG)
+
+    def test_reset_and_release_start_new_write_intervals(self):
+        for reset in (True, False):
+            clock, device, host = self.make(faults=[("busy", None), ("wedge", None)])
+            owner = object()
+            device.claim(owner)
+            for _ in range(2):
+                device.control(SET_SETTINGS, DUMP_SETTINGS)
+            if reset:
+                device.reset()
+            else:
+                device.release(owner)
+            self.assertEqual(device.control(GET_SETTINGS).data, DUMP_SETTINGS)
+            for _ in range(2):
+                self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, OK)
+            self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, HANG)
+
+    def test_rearming_wedge_does_not_reuse_an_old_write_or_cancel_busy(self):
+        clock, device, host = self.make(faults=[("busy", None), ("wedge", None)])
+        device.control(SET_SETTINGS, DUMP_SETTINGS)
+        device.faults.set("wedge", on=False)
+        device.faults.set("wedge")
+        self.assertEqual(device.control(GET_SETTINGS).kind, STALL)
+        for _ in range(2):
+            self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, OK)
+        self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, HANG)
+
+    def test_wedge_on_the_second_close_pair_until_a_reset(self):
+        clock, device, host = self.make(faults=[("wedge", None)])
+        p13, p14, p15, p16 = (edited(DUMP_SETTINGS, PRESET_FAN_8, (n * 100).to_bytes(2, "big"))
+                              for n in (13, 14, 15, 16))
+        self.assertEqual(device.control(SET_SETTINGS, p14).kind, OK)
+        clock.advance(200)
+        self.assertEqual(device.control(SET_SETTINGS, p16).kind, OK, "200 ms apart, as hosts space them")
+        clock.advance(200)
+        self.assertEqual(device.control(SET_SETTINGS, p13).kind, OK)
+        clock.advance(56)
+        self.assertEqual(device.control(SET_SETTINGS, p14).kind, OK, "R:b6: the first pair, 56 ms apart")
+        clock.advance(200)
+        self.assertEqual(device.control(GET_SETTINGS).data, p14, "R:b6: the read 200 ms later")
+        clock.advance(200)
+        self.assertEqual(device.control(GET_SETTINGS).data, p14, "R:b6: the next pair's check")
+        clock.advance(200)
+        self.assertEqual(device.control(SET_SETTINGS, p15).kind, OK, "R:b6: 15 % taken")
+        self.assertFalse(device.state()["wedged"])
+        clock.advance(56)
+        self.assertEqual(device.control(SET_SETTINGS, p16).kind, HANG, "R:b6: the second close pair")
+        for request, data in ((GET_SETTINGS, b""), (GET_NAMES, b""), (SET_SETTINGS, p16),
+                              (SET_NAMES, DUMP_NAMES), (SAVE_OUTPUT, vector("save-01")),
+                              (SAVE_FEATURE, vector("save-01"))):
+            self.assertEqual(device.control(request, data).kind, STALL, request.hex())
+        self.assertEqual(device.memory.settings, p15, "R:b6: after-replug-03.bin, checksum 2B45")
+        clock.advance(1000)
+        self.assertEqual(len(host.status()), 327)
+        self.assertTrue(device.state()["wedged"])
+        device.reset()
+        self.assertEqual(device.control(GET_SETTINGS).data, p15)
+        self.assertFalse(device.state()["wedged"])
+        self.assertEqual((device.counters["wedge"], device.counters["unwedge"]), (1, 1))
+
+    def wedged(self, faults=(("wedge", 100),)):
+        clock, device, host = self.make(faults=list(faults))
+        for _ in range(2):
+            device.control(SET_SETTINGS, DUMP_SETTINGS)
+        self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, HANG)
+        self.assertEqual(device.control(GET_NAMES).kind, STALL)
+        return device
+
+    def test_wedge_clears_when_the_transport_lets_go(self):
+        clock, device, host = self.make(faults=[("wedge", 100)])
+        owner = object()
+        device.claim(owner)
+        for _ in range(2):
+            device.control(SET_SETTINGS, DUMP_SETTINGS)
+        self.assertEqual(device.control(SET_SETTINGS, DUMP_SETTINGS).kind, HANG)
+        self.assertEqual(device.control(GET_NAMES).kind, STALL)
+        device.release(owner)
+        self.assertEqual(device.control(GET_NAMES).data, DUMP_NAMES)
+
+    def test_wedge_clears_when_the_fault_is_switched_off(self):
+        device = self.wedged()
+        device.faults.clear()
+        self.assertEqual(device.control(GET_NAMES).data, DUMP_NAMES)
+        self.assertFalse(device.state()["wedged"])
+        device = self.wedged()
+        device.faults.set("wedge", on=False)
+        self.assertEqual(device.control(GET_NAMES).data, DUMP_NAMES)
+
     def test_slow_query_answer_and_latency(self):
         clock, device, host = self.make()
         device.faults.set("slow", targets=["query"], count=1)
@@ -442,7 +597,7 @@ class Faults(DeviceCase):
         clock.advance(25)
         self.assertEqual(len(device.bulk_in(0x81, 64).data), 12)
         device.faults.set("latency", value=20)
-        self.assertEqual(host.get(0x80, 6, 0x0100, 0, 18).delay_ms, 20)
+        self.assertEqual(host.get(0x80, 6, 0x0100, 0, 18).delay_ms, 26)
 
     def test_old_settings_and_factory_names_at_power_on(self):
         clock, device, host = self.make()
@@ -561,6 +716,51 @@ class Sessions(DeviceCase):
         self.assertIn(saved, seen[:2], "wire.md 5.5: within 1.04 s")
         device.bulk_out(0x02, vector("query-01"))
         self.assertEqual(device.bulk_in(0x81, 64).data[9], 2)
+
+
+class BenchTiming(unittest.TestCase):
+    def setUp(self):
+        self.clock = ManualClock()
+        self.device = Device(self.clock)
+        self.addCleanup(self.device.close)
+        self.host = Host(self.device)
+
+    def test_physical_cadence_independent_of_the_controller_tick(self):
+        # R:b1–b20 and the 300-report passive capture on 12 December 2026.
+        for i in range(1, 11):
+            self.clock.run_until(1010 * i - 1)
+            self.assertEqual(self.host.status(), b"")
+            self.clock.advance(1)
+            self.assertEqual(u32(self.host.status(), 0x14), 1010 * i // 100)
+        self.clock.advance(1000)
+        self.device.restart()
+        self.clock.advance(1009)
+        self.assertEqual(self.host.status(), b"")
+        self.clock.advance(1)
+        self.assertEqual(u32(self.host.status(), 0x14), 10)
+
+    def test_measured_report_latencies_and_the_first_report_after_a_save(self):
+        written = edited(DUMP_SETTINGS, PRESET_FAN_8, (100).to_bytes(2, "big"))
+        for request, packet, ms in ((GET_SETTINGS, b"", 55), (GET_NAMES, b"", 35),
+                                    (SET_NAMES, DUMP_NAMES, 35), (SET_SETTINGS, written, 55)):
+            reply = self.device.control(request, packet)
+            self.assertEqual((reply.kind, reply.delay_ms), (OK, ms), "R:b1, R:b6, passive reads")
+            self.clock.advance(ms)
+        self.clock.run_until(990)
+        self.assertEqual(self.device.control(SAVE_OUTPUT, vector("save-01")).delay_ms, 5)
+        self.clock.run_until(1010)
+        self.assertEqual(u16(self.host.status(), 0x0F), 0x5C1F, "P:58, R:b2")
+
+    def test_windows_descriptor_delays(self):
+        for args, expected in (((0x80, 6, 0x0100, 0, 64), 6), ((0x80, 6, 0x0200, 0, 255), 8),
+                               ((0xC0, 7, 0, 7, 178), 10), ((0x80, 6, 0x0600, 0, 10), 4)):
+            self.assertEqual(self.host.get(*args).delay_ms, expected, "Windows physical capture, 12 Dec 2026")
+
+    def test_unpaced_and_fault_latencies(self):
+        self.device.faults.set("latency", targets=["settings"], value=7, count=1)
+        self.assertEqual(self.device.control(GET_SETTINGS).delay_ms, 62)
+        self.device.options.paced = False
+        self.assertEqual(self.device.control(GET_SETTINGS).delay_ms, 0)
 
 
 if __name__ == "__main__":

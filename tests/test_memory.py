@@ -184,30 +184,22 @@ class RefusalTest(unittest.TestCase):
 
 
 class SavedChecksumTest(unittest.TestCase):
-    def test_an_unsaved_write_shows_the_checksum_in_force_before_it(self):
+    def test_the_bench_run_b1(self):
         memory = started()
+        self.assertEqual([crc(preset(n)) for n in (1, 2, 3)], [0x5C1F, 0x8A9A, 0xEA8A])
         memory.write_settings(preset(1), 100)
-        self.assertEqual(memory.saved_checksum(100), DUMP_CHECKSUM)
+        self.assertEqual(memory.saved_checksum(100), DUMP_CHECKSUM, "R:b1 step 1")
         memory.write_settings(preset(2), 200)
-        self.assertEqual(memory.saved_checksum(200), crc(preset(1)))
+        self.assertEqual(memory.saved_checksum(200), 0x5C1F, "R:b1 step 2")
         memory.write_settings(preset(3), 300)
-        self.assertEqual(memory.saved_checksum(300), crc(preset(2)))
-
-    def test_a_save_shows_the_checksum_in_force_after_the_delay(self):
-        memory = started()
-        memory.write_settings(preset(1), 100)
-        memory.write_settings(preset(2), 200)
+        self.assertEqual(memory.saved_checksum(300), 0x8A9A, "R:b1 step 3")
+        memory.write_names(renamed("Fan 8 T"), 400)
+        self.assertEqual(memory.saved_checksum(400), 0x8A9A, "R:b1 step 4")
         memory.save(SAVE_REPORT, 1000)
-        memory.tick(1475)
-        self.assertEqual(memory.saved_checksum(1475), crc(preset(1)))
+        self.assertEqual(memory.saved_checksum(1020), 0xEA8A, "P:58, first report as early as 20 ms")
         memory.tick(1500)
-        self.assertEqual(memory.saved_checksum(1500), crc(preset(2)))
-        self.assertEqual(memory.saved_checksum(9999), crc(preset(2)))
-
-    def test_a_names_write_leaves_the_checksum(self):
-        memory = started()
-        memory.write_names(renamed("Header 8"), 100)
-        self.assertEqual(memory.saved_checksum(100), DUMP_CHECKSUM)
+        self.assertEqual(memory.saved_checksum(1500), 0xEA8A, "R:b1 step 5")
+        self.assertEqual(memory.saved_checksum(9999), 0xEA8A)
 
     def test_the_save_only_rule_keeps_it_until_a_save(self):
         memory = started(Rules(checksum_rule="save-only", checksum_delay_ms=0))

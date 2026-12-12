@@ -92,7 +92,7 @@ class Rules:
     save_exact: bool = True
     feature_save: bool = True
     checksum_rule: str = "seen"
-    checksum_delay_ms: int = 500
+    checksum_delay_ms: int = 0
 
 
 class Memory:
@@ -151,13 +151,16 @@ class Memory:
             return False
         return not self.rules.check_checksum or checksum_ok(report)
 
-    def write_settings(self, report: bytes, now_ms: int) -> bool:
-        report = bytes(report)
+    def accepts_settings(self, report: bytes) -> bool:
         if not self._write_ok(report, 0x03, SETTINGS_LEN):
             return False
         if self.rules.check_structure and int.from_bytes(report[1:3], "big") != STRUCTURE:
             return False
-        if len(report) <= PROFILE:
+        return len(report) > PROFILE
+
+    def write_settings(self, report: bytes, now_ms: int) -> bool:
+        report = bytes(report)
+        if not self.accepts_settings(report):
             return False
         if self.rules.checksum_rule == "seen":
             self.shown_checksum = stored_checksum(self.settings)

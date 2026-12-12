@@ -94,11 +94,11 @@ The device schedules two series on it at construction:
 | Series | Period | Phase | What runs |
 |---|---|---|---|
 | control tick | 25 ms | from power-on | `Device._tick`: firmware loop, plant step, flags, alarms, counters |
-| status report | `Options.status_period_ms` (1000) | first report one period after power-on | built inside the tick that reaches its time |
+| status report | `Options.status_period_ms` (1010) | first report one period after power-on | on the tick if due there, otherwise a timer between ticks |
 
-The status report is not a third series: the tick builds it when
-`device.now_ms >= next_report_ms`, then adds the period. So report and
-loop never race. `device.now_ms` is the time of the last tick and moves in
+The next report deadline advances by the requested period, at least one tick.
+When the deadline falls between ticks, a one-shot timer sends the most
+recent state. Power loss and close cancel both timers. `device.now_ms` is the time of the last tick and moves in
 steps of 25 ms. Requests between ticks act at that time. One exception: a
 software sensor packet is stamped with `clock.now_ms()` at its arrival, so
 its 15 s run from then and it lapses at the first tick at or after arrival
@@ -146,6 +146,8 @@ _tick():
   if now_ms >= next_report_ms:
       report = build the status (below); next_report_ms += period
       put it in the interrupt buffer; listeners.in_ready(0x83)
+  if the next report is due before the next tick:
+      schedule one timer to send it at that deadline
 ```
 
 Status building, in `Device`: a `reports.Status` filled from `memory`
@@ -333,7 +335,7 @@ class Rules:
     save_exact: bool = True             # only the 11 known bytes save
     feature_save: bool = True           # SET_REPORT feature 2 saves too
     checksum_rule: str = "seen"         # "seen" | "save-only"
-    checksum_delay_ms: int = 500
+    checksum_delay_ms: int = 0
 
 class Memory:
     def __init__(self, flash: Flash, rules: Rules = Rules(), path: Path | None = None)
@@ -445,7 +447,7 @@ class Readings:
 
 class Plant:
     def __init__(self, seed: int = 0x2F6E2B1D, headers: Sequence[Header] | None = None)
-    def step(self, dt_ms: int, powers: Sequence[int]) -> None    # 8 × 0.01 %
+    def step(self, dt_ms: int, powers: Sequence[int], boosts: Sequence[bool] = ()) -> None    # 8 × 0.01 %
     def readings(self) -> Readings
     def power_cut(self) -> None                                    # fans stop
     def environment(self) -> dict
@@ -455,8 +457,10 @@ class Plant:
 Environment keys, as the old fake's `env`: `water` (°C or `None` to drift),
 `drift` (bool), `flow` (l/h; a number fits a meter, `None` removes it),
 `sensors` ({"1".."4": °C or "none"}), `headers` ({"1".."8":
-"kind:full_rpm"}; changes a header in place, keeping its speed), plus
-`supply` (V). Noise comes from the seeded xorshift32 of
+"kind:full_rpm"}) and `supply` (V). Generic fans keep their speed
+on a change. Attaching or removing the measured `spare` profile starts
+from rest. Power and boost state drive its estimated speed and current.
+Noise comes from the seeded xorshift32 of
 `behaviour.md` "How the demo drives the model", so runs repeat.
 
 ### `device.py` (B4)
@@ -467,6 +471,7 @@ READS = ("status", "settings", "names", "query")
 WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "unknown")
 
 class Faults:
+    def __init__(self, record=None, removed=None)   # removed(name), None for all: on set(on=False), clear
     def set(self, name: str, on: bool = True, targets: Sequence[str] | None = None,
             count: int | None = None, value: float | None = None) -> None
     def clear(self) -> None
@@ -481,11 +486,12 @@ class Options:
     settings: bytes | None = None        # start settings, in flash; default the dump
     names: bytes | None = None
     state_path: Path | None = None       # flash file; read if it exists
-    status_period_ms: int = 1000
+    status_period_ms: int = 1010
     seed: int = 0x2F6E2B1D
     rules: Rules = Rules()
     refused_writes: str = "ack"          # "ack" | "stall"
     faults: Sequence[tuple[str, float | None]] = ()
+    paced: bool = True
 
 class Listener(Protocol):
     def in_ready(self, endpoint: int) -> None
@@ -555,9 +561,11 @@ Faults, as in the old fake, plus new ones:
 | `eproto` | settings, names | `Reply(ERROR)` for feature requests within `value` ms (500) of a bulk packet |
 | `halt` | status, query | the endpoint halts: `Reply(STALL)` until CLEAR_FEATURE. Over usbredir the guest sees the stall, as with QEMU usb-host passthrough; usbredirhost would clear it itself (`docs/spec/usbredir.md`, Interrupt IN) |
 | `latency` | every request | every reply `value` ms late; a status report is late as a whole, taken once at its first piece |
+| `busy` | settings, names | `Reply(STALL)` for a read within `value` ms (5) of a settings write, by the clock. Names reads stalling is assumed |
+| `wedge` | settings, names, write-settings, write-names, save | Count gaps of at most `value` ms (100) between valid settings writes while armed. Rejects and invalid reports do not count. On the second short gap (`WEDGE_PAIRS`, assumed from R:b6), the write gets `Reply(HANG)` without changing RAM. Later requests on the targets get `Reply(STALL)`. The output-report save stalling is assumed. Status reports, bulk and descriptors stay normal. A USB reset, detach, power cut, `Faults.clear` or switching `wedge` off clears the fault state and count. `state()["wedged"]` shows the state. The fault stays armed until its `count` runs out or it is switched off |
 
-`Faults.set` checks `value` and `count`. `slow`, `latency` and `eproto`
-take 0..3600000 ms, `short` 0..327, `long` 327..65535, `firmware`
+`Faults.set` checks `value` and `count`. `slow`, `latency`, `eproto`,
+`busy` and `wedge` take 0..3600000 ms, `short` 0..327, `long` 327..65535, `firmware`
 0..65535, `serial` `AAAAA-BBBBB` or 0..65535; `count` is a whole number
 from 1. Anything else is a `ValueError`, so the control API refuses it and
 nothing fails later inside a transfer or a tick.
@@ -573,8 +581,11 @@ listeners through `device_free()`, so a waiting usbredir guest plugs in.
 `{controller, output, rpm, boost}` in % floats, `temperatures` in °C,
 `flow` in l/h, `alarms` `[now, seen]`, `faults`, `counters`, `starts`,
 `environment`) and adds `uptime`, `saved-checksum`, `profile`, `signal`,
-`flags`, `time-ms`. Counter kinds are the old ones plus `sound` and
-`unknown`. Event lines are `"<device ms> <kind>: <text>"`.
+`flags`, `time-ms`, `wedged` and `last-sound`. The latter holds the 48 data
+bytes of the last accepted sound packet, or `null` before the first one
+since power on. Counter kinds are the old ones plus `sound`,
+`unknown`, `wedge` (each time it sets in) and `unwedge` (each time it
+clears). Event lines are `"<device ms> <kind>: <text>"`.
 
 ### `usbip.py` (B5)
 
@@ -682,7 +693,7 @@ and a socket another simulator answers on; a stale socket is replaced.
 ```
 python3 -m virtual_octo serve [--usbip PORT] [--usbredir PORT] [--control PATH]
     [--ready FILE] [--state FILE] [--fault NAME[=VALUE]]... [--firmware N]
-    [--serial S] [--settings FILE] [--names FILE] [--interval SECONDS]
+    [--serial S] [--settings FILE] [--names FILE] [--interval SECONDS] [--unpaced]
 python3 -m virtual_octo ctl --control PATH WORDS...
 ```
 
@@ -717,8 +728,7 @@ modules agree. Each is **assumed** in `docs/fidelity.md`.
 | GET_REPORT input 1 (a8) | answered with a freshly built status | B4 |
 | GET_REPORT wLength ≠ length (a9) | `min(wLength, length)` bytes | B4 |
 | Bad settings or names write (b3, b4) | refused, acknowledged (`refused_writes="ack"`), counted `refused` | B2, B4 |
-| Feature 2 save (b2) | saves | B2 |
-| `0x0F` (b1) | unsaved write: CRC of the settings before it; save: CRC in force from the first report 500 ms after | B2 |
+| `0x0F` delay after a save (b1) | 0 ms so the first report carries the new checksum (P:58, R:b1) | B2 |
 | Bad CRC or length on `0x04`, `0x0C`, `0x0A` (b7) | ignored, acknowledged, counted `refused` | B4 |
 | Unknown bulk selector | acknowledged, counted `unknown` | B4 |
 | Several queries before a read (a22) | answers queue FIFO | B4 |
@@ -727,7 +737,6 @@ modules agree. Each is **assumed** in `docs/fidelity.md`.
 | USB reset, SET_CONFIGURATION (b21) | device state kept; the interrupt buffer and bulk IN answers cleared; a reset keeps the configuration | B4 |
 | Overrides at power-on (d1) | neutral | B3 |
 | Controller state at power-on (d4) | running, target state 0 | B3 |
-| Override rounding (b9) | floor, then clamp 0..10000 | B3 |
 | Temperature offsets (d9) | in the report and the controller input | B3 |
 | Flow from pulses (d7) | pulses per hour × 10 / pulses per litre × (10000 + correction) / 10000, floored | B3 |
 | Signal output (d8) | acts on alarms raised now | B3 |
