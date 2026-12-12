@@ -117,6 +117,9 @@ for the scope of the comparison.
 
 ## A Linux guest
 
+[Run the Coldplate window](docs/linux-window.md) against the service in
+a disposable guest. Check real GUI edits and compare Windows recordings.
+
 `vm/linux_guest.py` runs a throwaway Fedora guest as the user, without root
 or libvirt. Its files live in `local/vm/`.
 

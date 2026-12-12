@@ -43,15 +43,16 @@ def run(*args, **kw):
     return subprocess.run([str(a) for a in args], check=True, **kw)
 
 
-def ssh_args():
-    return ["ssh", "-i", str(KEY), "-p", str(SSH_PORT), "-o", "StrictHostKeyChecking=no",
+def ssh_args(port=None):
+    return ["ssh", "-i", str(KEY), "-p", str(port or SSH_PORT), "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5",
             "tester@127.0.0.1"]
 
 
-def seed_iso(path, first_boot):
-    folder = LOCAL / "seed"
-    shutil.rmtree(folder, ignore_errors=True)
+def seed_iso(path, first_boot, folder=None):
+    if folder is None:
+        folder = LOCAL / "seed"
+        shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     pub = KEY.with_suffix(".pub").read_text().strip()
     user = ["#cloud-config", "users:", "  - name: tester", "    sudo: ALL=(ALL) NOPASSWD:ALL",
@@ -76,15 +77,21 @@ def files_iso(path):
     run("xorriso", "-as", "mkisofs", "-quiet", "-o", path, "-V", "octofiles", "-J", "-r", folder)
 
 
-def qemu(disk, seed, extra, daemon=True):
+def qemu_command(disk, seed, extra, *, network, console, monitor):
     args = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "2048", "-smp", "2",
             "-drive", f"file={disk},if=virtio,format=qcow2",
             "-drive", f"file={seed},media=cdrom,readonly=on",
-            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22",
+            "-netdev", network,
             "-device", "virtio-net-pci,netdev=n0",
             "-device", "qemu-xhci,id=xhci",
-            "-display", "none", "-serial", f"file:{CONSOLE}",
-            "-monitor", f"unix:{MONITOR},server,nowait"] + extra
+            "-display", "none", "-serial", f"file:{console}",
+            "-monitor", f"unix:{monitor},server,nowait"] + extra
+    return args
+
+
+def qemu(disk, seed, extra, daemon=True):
+    args = qemu_command(disk, seed, extra, console=CONSOLE, monitor=MONITOR,
+                        network=f"user,id=n0,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22")
     if daemon:
         args += ["-daemonize", "-pidfile", str(PIDFILE)]
     return run(*args)
