@@ -36,17 +36,21 @@ display and sockets. On exit it drops the overlay.
 ## Coverage
 
 **Seen** in the virtual OCTO 1021 recordings. The starting reports come
-from `fixtures/octo-1021/`. The four Windows edits below come from X.96.
+from `fixtures/octo-1021/`. The four direct comparisons use Windows X.96.
 The remaining expected changes use the OCTO settings offsets in Coldplate’s
 `docs/devices/octo-protocol.md`. Restart and error behaviour here is
 **modelled**. See [fidelity](fidelity.md).
 
 The runner opens Fans on output 8. It types an ASCII name, attaches the
-measured spare fan model and sets a 37% preset. It changes the temperature
+measured spare fan model and switches to target temperature, then curve
+control and back to a preset. In Windows X.96 those switches changed only
+byte 685 and the checksum. The runner checks the same changes against its
+own starting report, then sets a 37% preset. It changes the temperature
 offset on sensor 1, flow correction, brightness, the limit on the disabled
-sensor 2 alarm and the active profile. It reverses each edit in the window. Each step requires the complete intended
-report, its read-back before save, the exact save packet and matching
-simulated flash. An unexpected report change fails the check.
+sensor 2 alarm and the active profile. It reverses each edit in the window.
+Each step requires the complete intended report, its read-back before
+save, the exact save packet and matching simulated flash.
+An unexpected report change fails the check.
 
 After saving 37%, the runner switches off the virtual device and restores
 power. The guest gets access to the new USB nodes. The service must read

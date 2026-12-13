@@ -134,6 +134,9 @@ class Window:
         self.click(x, y)
         self.run(f"xdotool key ctrl+a; xdotool type --delay 60 -- {shlex.quote(value)}; xdotool key Return")
 
+    def power(self, percent):
+        self.enter(490, 747, str(percent))
+
     def shot(self, name):
         self.run(f'sleep .5; import -window "$win" /out/{name}.png')
 
@@ -355,12 +358,16 @@ def workflow(w, d, reattach, references):
     if any(setup[:2] == b"\x21\x09" for setup, _, _ in d.traffic):
         raise ValueError("unexpected startup writes")
     w.shot("initial")
-    step("rename", lambda: w.enter(540, 912, "Air 8"),
+    step("rename", lambda: w.enter(540, 948, "Air 8"),
          labels=patched(names, 171, b"Air 8".ljust(24, b"\0")))
-    step("name-back", lambda: w.enter(540, 912, "Fan 8"))
+    step("name-back", lambda: w.enter(540, 948, "Fan 8"))
     with d.lock:
         d.plant.set_environment({"headers": {8: "spare"}})
-    step("power", lambda: w.enter(490, 707, "37"), patched(settings, 686, b"\x0e\x74"))
+    # Windows X.96 on output 8 changed only the mode byte and checksum.
+    step("target", lambda: w.click(582, 645), patched(settings, 685, b"\x01"))
+    step("curve", lambda: w.click(727, 645), patched(settings, 685, b"\x02"))
+    step("preset", lambda: w.click(435, 645))
+    step("power", lambda: w.power(37), patched(settings, 686, b"\x0e\x74"))
     w.shot("running")
     before = len(d.traffic)
     saved = d.memory.settings
@@ -384,7 +391,7 @@ def workflow(w, d, reattach, references):
     w.click(105, 415)
     time.sleep(1)
     w.shot("retained")
-    step("off", lambda: w.enter(490, 707, "0"))
+    step("off", lambda: w.power(0))
     w.click(110, 369)
     time.sleep(1)
     step("offset", lambda: w.enter(552, 524, "-0.50"), patched(settings, 10, b"\xff\xce"))
@@ -405,7 +412,7 @@ def workflow(w, d, reattach, references):
     time.sleep(1)
     d.faults.set("stall", targets=["write-settings"])
     before = len(d.traffic)
-    w.enter(490, 707, "37")
+    w.power(37)
     target = patched(settings, 686, b"\x0e\x74")
     wait(lambda: sum(setup[:3] == b"\x21\x09\x03" and data == target and status == STALL
                      for setup, data, status in d.traffic[before:]) >= 2, "write stall")
@@ -417,7 +424,7 @@ def workflow(w, d, reattach, references):
     w.click(1321, 922)
     d.faults.set("checksum", targets=["settings"], count=1)
     before = len(d.traffic)
-    w.enter(490, 707, "37")
+    w.power(37)
     wait(lambda: any(setup[:3] == b"\xa1\x01\x03" and data != sealed(data)
                      for setup, data, _ in d.traffic[before:]), "corrupt read-back")
     time.sleep(1)
