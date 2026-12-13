@@ -14,8 +14,8 @@ from .firmware import Firmware, Override
 from .memory import Flash, Memory, Rules
 from .plant import Plant, sensor1_word
 from .reports import (
-    STATUS_LEN, ControllerStatus, FanStatus, PacketError, Status, build_status, is_query, parse_overrides,
-    parse_software_sensors, parse_sound, query_answer, serial_halves,
+    LED_CONTROLLERS, STATUS_LEN, ControllerStatus, FanStatus, PacketError, Status, build_status, is_query,
+    parse_overrides, parse_screen, parse_software_sensors, parse_sound, query_answer, serial_halves,
 )
 
 TICK_MS = 25
@@ -23,7 +23,7 @@ STATUS_PERIOD_MS = 1010
 REPORT_MS = {"settings": 55, "write-settings": 55, "names": 35, "write-names": 35, "save": 5}
 INTERRUPT_IN, BULK_IN, BULK_OUT = 0x83, 0x81, 0x02
 READS = ("status", "settings", "names", "query")
-WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "unknown")
+WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "screen", "unknown")
 TARGETS = READS + WRITES + ("usb",)
 GROUPS = {"reads": READS, "writes": WRITES}
 FAULTS: dict[str, tuple[str, ...]] = {
@@ -81,7 +81,7 @@ def checked_value(name: str, value):
     return value
 FEATURE_READS = {(3, 3): "settings", (3, 8): "names", (1, 1): "status"}
 REPORT_WRITES = {(3, 3): "write-settings", (3, 8): "write-names", (2, 2): "save", (3, 2): "save"}
-BULK_TARGETS = {0x04: "sensors", 0x0C: "overrides", 0x0A: "sound"}
+BULK_TARGETS = {0x04: "sensors", 0x0C: "overrides", 0x0A: "sound", 0x0B: "screen"}
 
 
 class Faults:
@@ -287,6 +287,7 @@ class Device:
             self.firmware.power_on()
             self._sensor1_word = None
             self._last_sound = None
+            self._last_screen = [None] * LED_CONTROLLERS
             self._next_report_ms = self._now + max(TICK_MS, self.options.status_period_ms)
             self._series = self.clock.every(TICK_MS, self._tick, self._now + TICK_MS)
             self.powered = True
@@ -531,6 +532,10 @@ class Device:
             elif target == "sound":
                 self._last_sound = parse_sound(data)
                 self.record("sound", "sound packet", log=False)
+            elif target == "screen":
+                packet = parse_screen(data)
+                self._last_screen[packet.controller] = packet.raw
+                self.record("screen", f"LED controller {packet.controller}", log=False)
             else:
                 self.record("unknown", f"bulk packet {data[:8].hex()} of {len(data)} bytes")
         except PacketError as error:
@@ -713,6 +718,7 @@ class Device:
                 "overrides": [[o.input_offset, o.output_offset, o.scale] for o in self.firmware.overrides],
                 "software": list(self.firmware.software.values(now)),
                 "last-sound": list(self._last_sound) if self._last_sound is not None else None,
+                "last-screen": [None if raw is None else raw.hex() for raw in self._last_screen],
                 "drive": [{"controller": drive.controller / 100, "output": drive.output / 100,
                            "rpm": reading.rpm, "boost": drive.boosting}
                           for drive, reading in zip(self.firmware.drives, readings.fans)],

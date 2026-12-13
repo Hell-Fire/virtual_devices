@@ -5,6 +5,7 @@ from typing import Sequence
 
 STATUS_LEN, SETTINGS_LEN, NAMES_LEN, SAVE_LEN = 327, 1631, 1013, 11
 SENSORS_LEN, OVERRIDES_LEN, SOUND_LEN, QUERY_ANSWER_LEN = 51, 63, 51, 12
+SCREEN_LEN, SCREEN_SLOTS, LED_CONTROLLERS = 364, 90, 12
 SAVE_REPORT = bytes.fromhex("02000000020000000034c6")
 QUERY = b"\xc8\x64"
 NO_VALUE = 0x7FFF
@@ -13,7 +14,7 @@ CONTROLLERS = 0xE5
 FAN_SETUP, FAN_SETUP_LEN, CHANNEL, CHANNEL_LEN = 0x12, 9, 0x5B, 85
 
 STATUS_ID, SETTINGS_ID, NAMES_ID = 0x01, 0x03, 0x08
-SENSORS_SELECTOR, OVERRIDES_SELECTOR, SOUND_SELECTOR = 0x04, 0x0C, 0x0A
+SENSORS_SELECTOR, OVERRIDES_SELECTOR, SOUND_SELECTOR, SCREEN_SELECTOR = 0x04, 0x0C, 0x0A, 0x0B
 QUERY_ANSWER_ID = 0x64
 FANS, CHANNELS, CURVE_POINTS = 8, 8, 16
 TEMPERATURE_SENSORS, SOFTWARE_SENSORS, OVERRIDE_CHANNELS = 4, 16, 10
@@ -421,6 +422,25 @@ def build_overrides(overrides: Sequence[tuple[int, int, int]]) -> bytes:
 def parse_sound(packet: bytes) -> bytes:
     _packet(packet, SOUND_LEN, SOUND_SELECTOR, "sound")
     return bytes(packet[1:-2])
+
+
+@dataclass(frozen=True)
+class ScreenPacket:
+    controller: int
+    count: int
+    raw: bytes
+
+
+def parse_screen(packet: bytes) -> ScreenPacket:
+    packet = bytes(packet)
+    if len(packet) != SCREEN_LEN or packet[0] != SCREEN_SELECTOR:
+        raise PacketError(f"screen: not a {SCREEN_LEN}-byte packet {SCREEN_SELECTOR:02x}")
+    controller, count = packet[1], packet[2]
+    if controller >= LED_CONTROLLERS:
+        raise PacketError(f"screen: LED controller {controller}, not 0..{LED_CONTROLLERS - 1}")
+    if not 1 <= count <= SCREEN_SLOTS:
+        raise PacketError(f"screen: {count} LEDs, not 1..{SCREEN_SLOTS}")
+    return ScreenPacket(controller, count, packet)
 
 
 def is_query(packet: bytes) -> bool:

@@ -117,6 +117,7 @@ Only the name of output 8 was editable on the physical device.
 | c7 | Names with non-ASCII characters | b20's bytes | **answered**: Latin-1, `ü` as `FC` (seen, W) | Rename fan 8 to `Lüfter 8` | 3 |
 | c8 | Windows 10 and 11 specifics: selective suspend of the HID interface, repeat enumeration after reboot | Requests after the first plug-in | Both devices enumerated again on guest reconnection. Reboot with a virtual OCTO read BOS as 5 then 33 bytes. Physical reset, suspend and Windows 10 remain open (W). | A second boot of the same VM with the device attached | 3 |
 | c9 | Its own pacing between settings write and read-back | Simulator timing under the Windows software | Save 3.73 to 3.99 s after the last write (seen, P:104); 3.85 s (W) | Timestamps in c3 | 3 |
+| c10 | Physical response to screen packets `0x0B`, to the AMBIENTpx Background colour, and to packets that stop | The last packet per record exposed in `ctl state` | Packet layout and rate from the Windows software (seen, W, wire.md 9.5) | Solid screen colours with AMBIENTpx on one record, then another effect, then compare with a physical LED strip | 3 |
 
 ## (d) Answerable only with a power cut or bench hardware
 

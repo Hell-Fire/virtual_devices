@@ -5,10 +5,10 @@ from pathlib import Path
 
 from virtual_octo import SERIAL, fixture
 from virtual_octo.reports import (
-    FAN_BASES, NAMES_LEN, FanStatus, QUERY, SAVE_REPORT, SETTINGS_LEN, STATUS_LEN, PacketError, Settings,
-    build_names, build_overrides, build_settings, build_software_sensors, build_status, checksum_ok,
-    crc16_usb, i16, is_query, is_save, parse_names, parse_overrides, parse_software_sensors, parse_sound,
-    parse_status, query_answer, sealed, serial_halves, u16,
+    FAN_BASES, NAMES_LEN, FanStatus, QUERY, SAVE_REPORT, SCREEN_LEN, SETTINGS_LEN, STATUS_LEN, PacketError,
+    ScreenPacket, Settings, build_names, build_overrides, build_settings, build_software_sensors, build_status,
+    checksum_ok, crc16_usb, i16, is_query, is_save, parse_names, parse_overrides, parse_screen,
+    parse_software_sensors, parse_sound, parse_status, query_answer, sealed, serial_halves, u16,
 )
 
 VECTORS = json.loads((Path(__file__).resolve().parent.parent / "fixtures" / "golden" / "vectors.json")
@@ -403,6 +403,16 @@ class BulkTest(unittest.TestCase):
                               (parse_sound, good_sensors)):
             with self.assertRaises(PacketError):
                 parse(packet)
+
+    def test_a_screen_packet_names_its_led_controller_and_count(self):
+        packet = bytes.fromhex("0b061800 00131311").ljust(SCREEN_LEN, b"\0")
+        self.assertEqual(parse_screen(packet), ScreenPacket(6, 24, packet), "W, record 6, 12 Dec 2026")
+        for bad in (packet[:256], packet + b"\0", b"\x0a" + packet[1:], packet[:1] + b"\x0c" + packet[2:],
+                    packet[:2] + b"\0" + packet[3:], packet[:2] + b"\x5b" + packet[3:]):
+            with self.assertRaises(PacketError):
+                parse_screen(bad)
+        widest = parse_screen(packet[:1] + b"\x0b\x5a" + packet[3:])
+        self.assertEqual((widest.controller, widest.count), (11, 90))
 
     def test_a_sound_packet_carries_48_data_bytes(self):
         packet = sealed(b"\x0a" + bytes(range(48)) + b"\0\0")

@@ -428,6 +428,7 @@ made it cannot be told from the wire.
 | a software sensor loses its source | `0x7FFF` in its slot at once; with no source left, no more packets | seen (P:388) |
 | an override changes | a `0x0C` packet | seen (P:423-424) |
 | an LED controller gets a sound effect with a source | `0x0A` packets, 51 bytes, about 31 a second during playback, slower during silence in the tone run | seen (P:291-296, W) |
+| an LED controller gets AMBIENTpx | `0x0B` packets, 364 bytes, one per such controller about every 31 ms, also while the window is closed. They stop 0.2 s after the effect changes, without a closing packet | seen (W, wire.md 9.5) |
 | a settings change | SET_REPORT feature 3, the whole report. The save follows 3.73 to 3.99 s after the last write (582 times). The write also carries the followers' chart speed copied from their leader, and may lower curve points by 0.01 % | seen (P:104; W) |
 | a names change | SET_REPORT feature 8, Latin-1, one byte a character. No save of its own: the save comes at the next settings change or at close | seen (P:328-329; W) |
 | a profile switch | `C8 64`, reads the 12-byte answer; GET_REPORT feature 8; SET_REPORT feature 3 with the stored profile, its number at `0x65C`; the save | seen (P:445-447, P:465-467) |

@@ -76,7 +76,7 @@ python3 -m virtual_octo ctl --control local/octo.sock restart off_ms=2000
 
 | Command | Does |
 |---|---|
-| `state` | settings, names, drive per fan, sensors, alarms, last valid sound payload (`last-sound`), counters, faults, transports |
+| `state` | settings, names, drive per fan, sensors, alarms, last valid sound payload (`last-sound`), last valid screen packet per LED controller record (`last-screen`), counters, faults, transports |
 | `events` | the last 400 events |
 | `env` | `water=°C` (`null` lets it drift), `drift=false`, `flow=l/h`, `sensorN=°C` or `none`, `fanN=fan:RPM`, `pump:RPM`, `spare` or `empty`, `supply=V`, `pulses=N` |
 | `fault NAME on\|off` | with `targets=a,b`, `count=N`, `value=X`; a bad value or count is refused |
@@ -94,7 +94,7 @@ Faults: `garbage`, `slow`, `checksum`, `stall`, `hang`, `disconnect`,
 `old-settings`, `factory-names`, `eproto`, `halt`, `latency`, `busy`,
 `wedge`. Targets: `status`, `settings`, `names`, `query`,
 `write-settings`, `write-names`, `save`, `sensors`, `overrides`, `sound`,
-`unknown`, `usb`, and the groups `reads` and `writes`.
+`screen`, `unknown`, `usb`, and the groups `reads` and `writes`.
 
 `busy` stalls a settings or names read within `value` ms (5) of the reply
 to an accepted settings write. `wedge` counts gaps of at most `value` ms (100) between

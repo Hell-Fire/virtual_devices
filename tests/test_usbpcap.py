@@ -75,6 +75,19 @@ class QemuCapture(unittest.TestCase):
         self.assertEqual(item["data"], b"")
         self.assertIn("bulk OUT", usbpcap.label(item))
 
+    def test_a_bulk_id_reused_without_a_logged_completion_keeps_later_payloads_in_place(self):
+        first, second, third = (bytes([0x0B, n, 15, 0]).ljust(256, b"\0") for n in (0, 1, 6))
+        path = self.capture([
+            record("S", 3, 0x02, 0, 364, data=first, ident=0x20),
+            record("S", 3, 0x02, 0, 364, data=second, ident=0x40),
+            record("C", 3, 0x02, 0, 0, ident=0x40),
+            record("S", 3, 0x02, 0, 364, data=third, ident=0x20),
+            record("C", 3, 0x02, 0, 0, ident=0x20),
+        ])
+        items = list(usbpcap.transfers(path))
+        self.assertEqual([item["data"] for item in items], [second, third], "W, 26 such ids on 12 Dec 2026")
+        self.assertEqual(usbpcap.label(items[1]), "bulk OUT ep2 screen (364 bytes)")
+
     def test_truncated_report_is_not_exported(self):
         path = self.capture([record("S", 2, 0, 0, 11, SAVE, data=b"short"), record("C", 2, 0, 0, 11)])
         out = path.parent / "writes"

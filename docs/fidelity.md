@@ -50,6 +50,9 @@ stay in `local/e2e/`.
 | Bulk `0x04`, `0x0C`, `0x0A` with a bad CRC or length are acknowledged and ignored | assumed | open-questions b7 |
 | Sound bars data at offsets 1, 5, 9, 13, 17 and 25 of `0x0A` | seen on the host | W, wire.md 9.3 |
 | Last valid sound payload exposed in `ctl state` until restart | simulator aid | no LED output modelled |
+| Screen lighting `0x0B`: LED controller record, LED count, 90 slots of `00`, green, red, blue; no checksum | seen on the host | W, wire.md 9.5 |
+| A `0x0B` packet that is not 364 bytes, or names a record above 11 or an LED count outside 1..90, is acknowledged and ignored | assumed | wire.md 9 |
+| Last valid screen packet per LED controller record exposed in `ctl state` until restart | simulator aid | no LED output modelled |
 | An unknown bulk selector is acknowledged | assumed | wire.md 9 |
 | CRC-16/USB over bytes 1..n−3, big-endian at the end | seen | wire.md 4 |
 | Status fields: serial, hardware 1000, firmware 1021, `0x0F`, uptime, starts, operating seconds, temperatures, software sensors, supply, totals, flow, fan records, controller records, alarm words | seen | wire.md 5, 5.1–5.3, 10 |
@@ -220,7 +223,8 @@ set: a value that is not a number, not finite or out of range is refused.
 
 ## Not simulated
 
-- RGBpx: the LED settings are stored and read back, but nothing lights.
+- RGBpx: the LED settings are stored and read back, and the last sound
+  and screen packets are kept, but nothing lights.
 - Firmware update and factory reset.
 - The aquabus and any device behind it.
 - Electrical limits (25 W per output, 100 W in all).

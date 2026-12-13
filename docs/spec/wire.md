@@ -271,6 +271,7 @@ interface.
 | save, as the kernel driver sends it | control SET_REPORT, feature | `21 09 02 03 01 00 0B 00` | 11 bytes | reported (P:105). Report 2 is not a declared feature. The device acknowledged it and updated `0x0F` (measured, R:b2) |
 | report descriptor | control GET_DESCRIPTOR | `81 06 00 22 01 00 xx xx` | 60 bytes | seen (rdesc). wLength as the host asks |
 | software sensors, overrides, sound, query | bulk OUT `0x02` | none | 51, 63, 51, 2 bytes, one packet each | seen (P:339-456) |
+| screen lighting | bulk OUT `0x02` | none | 364 bytes, one transfer: five packets of 64 and one of 44 | seen (W); packet split decoded |
 | query answer | bulk IN `0x81` | none | 12 bytes, one short packet | seen (P:443-456) |
 
 Host details:
@@ -767,14 +768,16 @@ checksum at `0x3F3` (P:314-324, `names.rs:10-39`). Written whole. **seen**
 ## 9. Bulk interface 0
 
 Host to device on bulk OUT `0x02`; the only device answer is on bulk IN
-`0x81`. Each packet is one USB packet: all are under 64 bytes (decoded).
-The first byte selects the packet. **seen** (P:339-456) unless marked.
+`0x81`. Each packet is one transfer. All but `0x0B` fit one 64-byte USB
+packet (decoded). The first byte selects the packet. **seen** (P:339-456)
+unless marked.
 
 | Selector | Length | Answer | Sent by the Windows software |
 |---|---|---|---|
 | `0x04` software sensors | 51 | none | once a second while a software sensor has a source (1.00 to 1.02 s apart; 0.91 to 1.36 s at the extremes) |
 | `0x0C` overrides | 63 | none | at its start and whenever a value changes |
 | `0x0A` sound | 51 | none | about 31 a second during playback (9.3) |
+| `0x0B` screen lighting | 364 | none | about 31 a second per AMBIENTpx controller (9.5, seen W) |
 | `0xC8` device query | 2 | 12 bytes on `0x81` | before each profile switch |
 
 What the device does with another selector, a wrong length or a wrong CRC
@@ -872,6 +875,43 @@ Meaning of `C8` is **open**; the answer starts with the second byte, `64`
 Answer for the dump: `64 27 10 00 01 03 E8 03 FD 01 00 00` (decoded; the
 query was not part of the dump).
 
+### 9.5 Screen lighting `0x0B`
+
+The Windows software sends a packet for each LED controller record whose
+effect is `18` AMBIENTpx. It computes the colours from the screen; the
+packet holds only LED values. No checksum. **seen** (W) unless marked. See
+[the run](../windows-guest.md#screen-lighting-on-the-virtual-octo).
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | `0x0B` |
+| 1 | 1 | LED controller record n (0..11) |
+| 2 | 1 | the record's LED count |
+| 3 | 1 | `00` |
+| 4 + 4i | 4 | the record's LED i, counted from its first LED: `00`, green, red, blue |
+
+- The run had records 0 and 1 with 15 LEDs and record 6 with 24. In all
+  444,721 packets byte 3, byte 0 of each slot and the slots from the LED
+  count to 89 were zero.
+- Full-screen red, green and blue lit bytes 2, 1 and 3 of each slot.
+- Each record got a packet about every 31 ms: the median gap was 31.2 to
+  31.5 ms per record over 1 h 48 min. With three records the packets of a
+  tick came in record order in 94,518 of 94,524 ticks.
+- The first packet after choosing the effect held only zeros. It came 0.4
+  to 0.7 s after the settings write.
+- A settings write that changed record 6 to another effect stopped its
+  packets 0.2 s later, without a closing packet. The other records'
+  packets went on.
+- Choosing AMBIENTpx wrote the record with effect `18`, flags 0, source
+  `FFFF`, attenuation 10 and 15, parameters 0, a speed curve 0 → 100 with
+  speeds 0 and 255, and a brightness curve 0 → 100 with 0 and 255. Colour 0
+  holds the panel's Background colour. The panel's other settings stay on
+  the computer (P:260).
+- Strip brightness at `0x304`, 100 % to 50 % and back, left the packets
+  unchanged.
+- What the device does with these packets, with the Background colour and
+  when the packets stop is **open**.
+
 ## 10. Identity numbers
 
 | Number | Where | Dump |
@@ -910,6 +950,7 @@ The simulator sends these as the dump has them.
 | save | bytes 1..8 | 8 | `00 00 00 02 00 00 00 00` | fixed |
 | query answer | 10 | 2 | `00 00` | |
 | sound `0x0A` | 1..48 except 1, 5, 9, 13, 17, 25 | 42 | zero in the tone recordings | 9.3 |
+| screen `0x0B` | 3, and byte 0 of each slot | 1, 1 × 90 | zero in every recorded packet | 9.5 |
 | query | byte 0 | 1 | `C8` | |
 
 ## Checked

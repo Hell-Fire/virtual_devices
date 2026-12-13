@@ -24,7 +24,7 @@ HID = {0x01: "GET_REPORT", 0x02: "GET_IDLE", 0x03: "GET_PROTOCOL", 0x09: "SET_RE
 DESCRIPTORS = {1: "device", 2: "configuration", 3: "string", 6: "qualifier", 7: "other-speed", 15: "BOS",
                0x22: "HID report", 0x21: "HID"}
 REPORT_TYPES = {1: "input", 2: "output", 3: "feature"}
-BULK = {0x04: "software sensors", 0x0C: "overrides", 0x0A: "sound", 0xC8: "query"}
+BULK = {0x04: "software sensors", 0x0C: "overrides", 0x0A: "sound", 0x0B: "screen", 0xC8: "query"}
 
 
 class Packet:
@@ -100,6 +100,9 @@ def transfers(path):
         key = (p.bus, p.dev, p.id, p.xfer, p.ep)
         if p.kind == "S":
             # QEMU queues controls with id 0 and repeats an interrupt submission while polling.
+            # It reuses a bulk id only after that transfer ended, though it may log no completion.
+            if p.xfer == 3 and p.id:
+                pending[key].clear()
             if p.xfer != 1 or not p.id or not pending[key]:
                 pending[key].append(p)
             continue
@@ -126,7 +129,8 @@ def label(t):
         return describe_setup(t["setup"])
     if t["xfer"] == 3:
         if not t["in"] and t["data"]:
-            return f"bulk OUT ep{t['ep']} {BULK.get(t['data'][0], hex(t['data'][0]))} ({len(t['data'])} bytes)"
+            size = len(t["data"]) if t["submitted"] is None else t["submitted"]
+            return f"bulk OUT ep{t['ep']} {BULK.get(t['data'][0], hex(t['data'][0]))} ({size} bytes)"
         return f"bulk {'IN' if t['in'] else 'OUT'} ep{t['ep']} ({t['length']} bytes)"
     if t["xfer"] == 1:
         return f"interrupt {'IN' if t['in'] else 'OUT'} ep{t['ep']} ({t['length']} bytes)"

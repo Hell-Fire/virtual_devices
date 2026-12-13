@@ -9,7 +9,7 @@ from virtual_octo.clock import ManualClock
 from virtual_octo.descriptors import BABBLE, DROP, ERROR, HANG, OK, STALL
 from virtual_octo.device import Device, Options
 from virtual_octo.memory import Rules
-from virtual_octo.reports import crc16_usb, parse_names, sealed
+from virtual_octo.reports import SCREEN_LEN, crc16_usb, parse_names, sealed
 
 VECTORS = {v["id"]: v for v in json.loads(
     (Path(__file__).resolve().parent.parent / "fixtures/golden/vectors.json").read_text())["vectors"]}
@@ -23,10 +23,23 @@ SAVE_OUTPUT = bytes.fromhex("2109020201000b00")
 SAVE_FEATURE = bytes.fromhex("2109020301000b00")
 PRESET_FAN_8 = 0x2AE
 SLOT_FAN_8 = 0x0AB
+SCREEN_TICK = (
+    "0b000f00 00121210 0010110e 0011110f 000f100e 000f0f0d 000e0f0d 000e0e0d 000d0e0c 0010100e 0010110f"
+    " 000c0d0b 000c0d0b 000c0d0b 000d0e0b 0031342c",
+    "0b010f00 00121310 0011120e 000e0c0d 000e090e 000c0e08 000b0c08 00090908 00090908 00090908 00090908"
+    " 00090908 00090908 00090a09 000b0b0b 000a0a0a",
+    "0b061800 00131311 0011120f 0010110e 000e0f0c 00100b0f 000e090e 000d0c0a 000c0e08 000c0e08 00090908"
+    " 00090908 00090908 00090908 00090908 00090908 00090908 00090908 00090908 00090908 00080908 000a0a09"
+    " 000c0c0b 000b0a0b 000a0a0a",
+)
 
 
 def vector(name: str) -> bytes:
     return bytes.fromhex(VECTORS[name]["hex"])
+
+
+def screen(text: str) -> bytes:
+    return bytes.fromhex(text).ljust(SCREEN_LEN, b"\0")
 
 
 def with_vector(report: bytes, name: str) -> bytes:
@@ -394,6 +407,33 @@ class Bulk(DeviceCase):
         self.assertEqual(device.firmware.software.values(device.now_ms)[0], None)
         self.assertEqual(device.bulk_out(0x01, b"\x04").kind, STALL)
 
+    def test_windows_screen_packets_kept_per_led_controller(self):
+        clock, device, host = self.make()
+        self.assertEqual(device.state()["last-screen"], [None] * 12)
+        self.assertEqual(device.bulk_out(2, screen("0b000f00")).actual, 364, "W, first packet after AMBIENTpx")
+        tick = [screen(text) for text in SCREEN_TICK]
+        for packet in tick:
+            self.assertEqual(device.bulk_out(2, packet).actual, 364)
+        kept = device.state()["last-screen"]
+        self.assertEqual([kept[0], kept[1], kept[6]], [packet.hex() for packet in tick],
+                         "W, records 0, 1 and 6, packets 50441-50443 of 12 Dec 2026")
+        self.assertEqual([n for n, raw in enumerate(kept) if raw is not None], [0, 1, 6])
+        self.assertEqual(device.counters["screen"], 4)
+        self.assertNotIn("unknown", device.counters)
+        device.restart()
+        self.assertEqual(device.state()["last-screen"], [None] * 12)
+
+    def test_a_cut_or_impossible_screen_packet_is_acknowledged_and_ignored(self):
+        clock, device, host = self.make()
+        packet = screen(SCREEN_TICK[2])
+        bad = (packet[:256], packet + b"\0", packet[:1] + b"\x0c" + packet[2:],
+               packet[:2] + b"\0" + packet[3:], packet[:2] + b"\x5b" + packet[3:])
+        for data in bad:
+            self.assertEqual(device.bulk_out(2, data).kind, OK)
+        self.assertEqual(device.counters["refused"], len(bad), "256 bytes: what QEMU's capture keeps")
+        self.assertNotIn("screen", device.counters)
+        self.assertEqual(device.state()["last-screen"], [None] * 12)
+
 
 class Faults(DeviceCase):
     def test_read_faults(self):
@@ -421,6 +461,21 @@ class Faults(DeviceCase):
         self.assertEqual(device.counters["disconnect"], 1)
         self.assertEqual(device.control(SET_SETTINGS, written).kind, OK)
         self.assertEqual(device.memory.settings, written)
+
+    def test_write_faults_reach_screen_packets(self):
+        clock, device, host = self.make()
+        packet = screen(SCREEN_TICK[0])
+        for name, kind in (("stall", STALL), ("hang", HANG), ("disconnect", DROP)):
+            device.faults.set(name, count=1)
+            self.assertEqual(device.bulk_out(2, packet).kind, kind)
+        device.faults.set("reject", targets=["screen"], count=1)
+        self.assertEqual(device.bulk_out(2, packet).kind, OK)
+        self.assertEqual(device.counters["rejected"], 1)
+        self.assertIsNone(device.state()["last-screen"][0])
+        device.faults.set("stall", targets=["sound", "unknown"])
+        device.faults.set("slow", targets=["screen"], value=40, count=1)
+        self.assertEqual(device.bulk_out(2, packet).delay_ms, 40)
+        self.assertEqual(device.state()["last-screen"][0], packet.hex())
 
     def test_disconnect_defaults_to_once(self):
         clock, device, host = self.make()
@@ -676,7 +731,8 @@ class Power(DeviceCase):
         state = json.loads(json.dumps(device.state()))
         for key in ("serial", "firmware", "settings", "names", "saved-settings", "saved-names", "overrides",
                     "software", "drive", "temperatures", "flow", "alarms", "faults", "counters", "starts",
-                    "environment", "uptime", "saved-checksum", "profile", "signal", "flags", "time-ms"):
+                    "environment", "uptime", "saved-checksum", "profile", "signal", "flags", "time-ms",
+                    "last-screen"):
             self.assertIn(key, state)
         self.assertEqual(state["time-ms"], 1000)
         self.assertEqual(len(state["drive"]), 8)

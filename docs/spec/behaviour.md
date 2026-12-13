@@ -629,7 +629,8 @@ B:377-378, 436).
 | Twelve 70-byte LED controller records, 0..5 strip 1, 6..11 strip 2; 90 LEDs per strip | seen (P:204, 213) |
 | Strip brightness override: channels 8, 9 of packet `0x0C`, scale only | seen for 8 (P:420-421) |
 | Sound packets `0x0A`, 51 bytes, about 31 a second during playback, six varying bytes on six controllers | seen (P:291-296, W, wire.md 9.3) |
-| AMBIENTpx keeps its settings on the computer | seen (P:260) |
+| Screen lighting packets `0x0B`, 364 bytes, about 31 a second per AMBIENTpx controller; the computer computes the colours | seen (W, wire.md 9.5) |
+| AMBIENTpx keeps its settings on the computer; only its Background colour reaches the record, as colour 0 | seen (P:260, W) |
 
 ## How the demo drives the model
 
@@ -678,6 +679,7 @@ Port of D:116-182, 805-943. Useful as a reproducible test environment.
 | Override channels 0..6 and 9 | P:418-421 |
 | Strip brightness with a scale laid over | P:576 |
 | Other sound bytes, effects and physical response | P:575, W |
+| What the device does with screen packets `0x0B`, the AMBIENTpx Background colour, and packets that stop | W |
 | Unknown byte `0x03` (`0x28`) and channel word +0x10 (`0x0001`) | P:122, 164 |
 | Releasing interface 0 straight after a bulk packet makes feature requests fail with `EPROTO` | reported by open-aqua (P:432-441); not seen here |
 

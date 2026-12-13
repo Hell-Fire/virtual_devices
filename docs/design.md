@@ -239,6 +239,7 @@ Pure functions and frozen dataclasses; no state.
 ```python
 STATUS_LEN, SETTINGS_LEN, NAMES_LEN, SAVE_LEN = 327, 1631, 1013, 11
 SENSORS_LEN, OVERRIDES_LEN, SOUND_LEN, QUERY_ANSWER_LEN = 51, 63, 51, 12
+SCREEN_LEN, SCREEN_SLOTS, LED_CONTROLLERS = 364, 90, 12
 SAVE_REPORT = bytes.fromhex("0200000002000000 0034c6")
 QUERY = b"\xc8\x64"
 NO_VALUE = 0x7FFF
@@ -300,12 +301,16 @@ def build_software_sensors(values, units) -> bytes
 def parse_overrides(packet: bytes) -> tuple[tuple[int, int, int], ...]   # 10 × (in, out, scale)
 def build_overrides(overrides) -> bytes
 def parse_sound(packet: bytes) -> bytes                     # 48 data bytes
+@dataclass(frozen=True)
+class ScreenPacket: controller: int; count: int; raw: bytes   # raw: the whole packet
+def parse_screen(packet: bytes) -> ScreenPacket             # 364 bytes, record 0..11, count 1..90; no CRC
 def is_query(packet: bytes) -> bool
 def query_answer(serial: tuple[int, int], hardware: int, firmware: int, profile: int) -> bytes
 def is_save(report: bytes) -> bool                          # exactly SAVE_REPORT
 ```
 
-`parse_*` raise `PacketError` for a wrong selector, length or CRC. What to
+`parse_*` raise `PacketError` for a wrong selector, length or CRC, and
+`parse_screen` also for a record or LED count out of range. What to
 do then is the device's choice (see "Choices").
 
 ### `memory.py` (B2)
@@ -468,7 +473,7 @@ Noise comes from the seeded xorshift32 of
 ```python
 FAULTS: dict[str, tuple[str, ...]]     # name -> default targets
 READS = ("status", "settings", "names", "query")
-WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "unknown")
+WRITES = ("write-settings", "write-names", "save", "sensors", "overrides", "sound", "screen", "unknown")
 
 class Faults:
     def __init__(self, record=None, removed=None)   # removed(name), None for all: on set(on=False), clear
@@ -533,7 +538,7 @@ class Device:
 - `interrupt_in(0x83, n)` returns up to `n` bytes of the report being sent;
   the rest stays for the next call. A transfer never crosses into the next
   report. With no report waiting it returns `None`.
-- `bulk_out(0x02, …)` takes `0x04`, `0x0C`, `0x0A` and `C8 64`. The query
+- `bulk_out(0x02, …)` takes `0x04`, `0x0C`, `0x0A`, `0x0B` and `C8 64`. The query
   queues its 12-byte answer for `bulk_in(0x81, n)`, FIFO; `n` below 12 gives
   `Reply(BABBLE, answer[:n])`.
 - `power_cut` tells listeners `power(False)`; `power_on` tells
@@ -581,9 +586,12 @@ listeners through `device_free()`, so a waiting usbredir guest plugs in.
 `{controller, output, rpm, boost}` in % floats, `temperatures` in °C,
 `flow` in l/h, `alarms` `[now, seen]`, `faults`, `counters`, `starts`,
 `environment`) and adds `uptime`, `saved-checksum`, `profile`, `signal`,
-`flags`, `time-ms`, `wedged` and `last-sound`. The latter holds the 48 data
-bytes of the last accepted sound packet, or `null` before the first one
-since power on. Counter kinds are the old ones plus `sound`,
+`flags`, `time-ms`, `wedged`, `last-sound` and `last-screen`. `last-sound`
+holds the 48 data bytes of the last accepted sound packet, or `null`
+before the first one since power on. `last-screen` holds 12 entries, one
+per LED controller record: the last accepted screen packet for it as hex,
+or `null` before the first one since power on. Counter kinds are the old
+ones plus `sound`, `screen`,
 `unknown`, `wedge` (each time it sets in) and `unwedge` (each time it
 clears). Event lines are `"<device ms> <kind>: <text>"`.
 
@@ -730,6 +738,7 @@ modules agree. Each is **assumed** in `docs/fidelity.md`.
 | Bad settings or names write (b3, b4) | refused, acknowledged (`refused_writes="ack"`), counted `refused` | B2, B4 |
 | `0x0F` delay after a save (b1) | 0 ms so the first report carries the new checksum (P:58, R:b1) | B2 |
 | Bad CRC or length on `0x04`, `0x0C`, `0x0A` (b7) | ignored, acknowledged, counted `refused` | B4 |
+| `0x0B` of another length, record or LED count | ignored, acknowledged, counted `refused` | B4 |
 | Unknown bulk selector | acknowledged, counted `unknown` | B4 |
 | Several queries before a read (a22) | answers queue FIFO | B4 |
 | SET_IDLE, SET_PROTOCOL | acknowledged | B1 |

@@ -142,3 +142,22 @@ payload bytes stayed zero. Byte 25 tracked combined volume on the first
 controller of strip 2. This measures the Windows sender only. The
 simulator exposes the last valid payload as `last-sound` in `ctl state`.
 The physical response and the remaining effects are **open**.
+
+## Screen lighting on the virtual OCTO
+
+On 12 December 2026 the Windows guest showed full-screen test colours at
+1920 × 1080. AMBIENTpx ran on LED controller records 0 and 1, with 15
+LEDs each, and on record 6, with 24. A log of the simulator's bulk OUT
+calls kept every packet whole. In 1 h 48 min it held 444,721 screen
+packets of 364 bytes and one override packet. `wire.md` 9.5 gives the
+layout and timing.
+
+QEMU's capture kept the first 256 bytes of each packet, and logged no
+completion for 26 of them. `vm/usbpcap.py` pairs the other 444,695 with
+their payloads. It cannot export a whole screen packet from such a
+capture.
+
+Fed to the simulator in order, all 444,722 packets were acknowledged.
+It counted 444,721 as `screen` and refused none. The simulator exposes
+the last valid packet of each record as `last-screen` in `ctl state`.
+What a physical strip shows is **open**.
