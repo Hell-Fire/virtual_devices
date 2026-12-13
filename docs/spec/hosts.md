@@ -1,23 +1,37 @@
 # Hosts
 
-Every request each host sends the OCTO, in order, and what the device must
-answer. Three hosts: the Linux kernel at plug-in, Coldplate, and the Windows
-software in a Windows VM. Byte layouts are in `wire.md`; device behaviour is
-in `behaviour.md`. This file says who asks what, when, and what breaks if
-the answer is wrong, late or a stall.
+This page lists every request each host sends the OCTO, in order, and what
+the device must answer. It is for anyone who makes the simulator answer a
+host, or traces why a host fails against it.
+
+Three hosts are covered: the Linux kernel at plug-in, Coldplate, and the
+Windows software in a Windows VM. Byte layouts are in [wire.md](wire.md);
+device behaviour is in [behaviour.md](behaviour.md). This page says who
+asks what, and when. It also says what breaks if the answer is wrong, late
+or a stall.
+
+Contents:
+
+- [Conventions](#conventions)
+- [1. What every host meets](#1-what-every-host-meets)
+- [2. Transports: what reaches the simulator](#2-transports-what-reaches-the-simulator)
+- [3. Linux kernel at plug-in](#3-linux-kernel-at-plug-in)
+- [4. Coldplate](#4-coldplate)
+- [5. Windows in a VM, and the Windows software](#5-windows-in-a-vm-and-the-windows-software)
+- [6. Answers that must be exact](#6-answers-that-must-be-exact)
+- [Open points](#open-points)
+- [Contradictions](#contradictions)
+- [Checked](#checked)
 
 ## Conventions
 
-Evidence words are those of `wire.md`:
+The evidence marks are defined in
+[behaviour.md](behaviour.md#evidence-and-sources). For Linux, QEMU and
+Windows, **reported** means their source or documentation. **decoded**
+also covers code paths.
 
-| Word | Meaning |
-|---|---|
-| **seen** | in a USB recording, or read from the device (the dump in `fixtures/octo-1021/` counts) |
-| **measured** | behaviour measured on the device |
-| **reported** | another project says so; for Linux, QEMU and Windows this means their source or documentation |
-| **decoded** | worked out from byte positions, values or code paths; not changed on purpose |
-| **assumed** | not shown; the words after it say what it rests on |
-| **open** | not known |
+Some short forms name files in Coldplate's own test kit, which is not
+published: `refvm`, `usbmon` and `fake`.
 
 | Short form | Source |
 |---|---|
@@ -28,7 +42,7 @@ Evidence words are those of `wire.md`:
 | `versions.rs:n`, `bulk.rs:n`, `settings.rs:n`, `names.rs:n` | Coldplate `crates/coldplate-proto/src/` (`octo/` for the last three) |
 | `refvm:n`, `usbmon:n` | Coldplate `internal_use/tests/customer_uses/lib/refvm_session.py`, `usbmon.py` |
 | `fake:n` | Coldplate `internal_use/tests/customer_uses/tools/fake_octo.py` |
-| `lsusb`, `probe`, `desc`, `rdesc`, `in01`, `f03`, `f08` | `fixtures/octo-1021/` files, as in `wire.md` |
+| `lsusb`, `probe`, `desc`, `rdesc`, `in01`, `f03`, `f08` | `fixtures/octo-1021/` files, as in [wire.md](wire.md) |
 | `K-aqc` | Linux `drivers/hwmon/aquacomputer_d5next.c` |
 | `K-usbhid`, `K-hidraw` | Linux `drivers/hid/usbhid/hid-core.c`, `drivers/hid/hidraw.c` |
 | `K-hub`, `K-msg`, `K-cfg` | Linux `drivers/usb/core/hub.c`, `message.c`, `config.c` |
@@ -37,13 +51,13 @@ Evidence words are those of `wire.md`:
 | `W7` | Microsoft USB team blog, "How does USB stack enumerate a device?" (Windows 7 era) |
 | `W8` | Microsoft USB team blog, "USB 2.1, 2.0, 1.1 device enumeration changes in Windows 8" |
 | `MSOS` | Microsoft Learn, "Microsoft OS Descriptors for USB Devices" and the MS OS 2.0 specification |
-| `W` | `docs/windows-guest.md`: Windows 11 with the physical and virtual devices, 12 Dec 2026 |
-| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not tracked) |
+| `W` | [windows-guest.md](../windows-guest.md): Windows 11 with the physical and virtual devices, 12 Dec 2026 |
+| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not published) |
 | `descriptors/` | `fixtures/octo-1021/descriptors/`: descriptors read from the real OCTO on 9 Dec 2026 |
 
 Linux and QEMU sources were read from their `master` branches on
-2026-12-09; functions are named, not lines, as lines drift. The two
-Microsoft posts were read through a mirror, as the blog refused the fetch.
+2026-12-09. Functions are named, not lines, as lines drift. The two
+Microsoft posts were read through a mirror.
 
 Setup packets are the 8 bytes on the wire: bmRequestType, bRequest, wValue
 (low, high), wIndex (low, high), wLength (low, high).
@@ -102,23 +116,29 @@ Defaults: the "new scheme", 64-byte first read (K-hub `use_new_scheme`,
 | 4 | SET_ADDRESS | `00 05 nn 00 00 00 00 00` | none | | never reaches the simulator |
 | 5 | GET_DESCRIPTOR device | `80 06 00 01 00 00 12 00` | 18 bytes | **yes**: VID, PID, bcdDevice, string indexes and class choose every later step | "device descriptor read/all, error"; enumeration fails |
 | 6 | GET_DESCRIPTOR BOS head (bcdUSB `0x0210` ≥ `0x0201`) | `80 06 00 0F 00 00 05 00` | 5 bytes | yes | ignored; no LPM (`usb_get_bos_descriptor`) |
-| 7 | GET_DESCRIPTOR BOS | `80 06 00 0F 00 00 21 00` | 33 bytes (`wire.md` 1.5) | yes. It has no USB 2.0 extension, so Linux turns on no LPM | ignored |
-| 7a | GET_DESCRIPTOR device qualifier (bcdUSB ≥ `0x0200`, full speed, any high-speed hub in the system) | `80 06 00 06 00 00 0A 00` | a stall (**assumed**, lsusb showed none) | no | `usb_get_descriptor` asks 3 times on a stall. 10 valid bytes would log "not running at top speed" and nothing else (K-hub `check_highspeed`, `hub_port_connect`). **seen** 3 times in `usbredir.md` run 2 |
+| 7 | GET_DESCRIPTOR BOS | `80 06 00 0F 00 00 21 00` | 33 bytes ([wire.md](wire.md) 1.5) | yes. It has no USB 2.0 extension, so Linux turns on no LPM | ignored |
+| 7a | GET_DESCRIPTOR device qualifier (bcdUSB ≥ `0x0200`, full speed, any high-speed hub in the system) | `80 06 00 06 00 00 0A 00` | a stall (**assumed**, lsusb showed none) | no | `usb_get_descriptor` asks 3 times on a stall. 10 valid bytes would log "not running at top speed" and nothing else (K-hub `check_highspeed`, `hub_port_connect`). **seen** 3 times in [usbredir.md](usbredir.md) run 2 |
 | 8 | GET_DESCRIPTOR configuration head | `80 06 00 02 00 00 09 00` | 9 bytes | yes | "can't read configurations"; no driver binds |
 | 9 | GET_DESCRIPTOR configuration | `80 06 00 02 00 00 41 00` | 65 bytes (desc `0x12..0x52`) | **yes**: endpoints, HID descriptor length 60, IAD | as #8 |
-| 10 | GET_DESCRIPTOR string 0 | `80 06 00 03 00 00 FF 00` | `04 03 09 04` (assumed, `wire.md` 1.4) | the first ID is used for all strings | Linux falls back to `0x0409` |
+| 10 | GET_DESCRIPTOR string 0 | `80 06 00 03 00 00 FF 00` | `04 03 09 04` (assumed, [wire.md](wire.md) 1.4) | the first ID is used for all strings | Linux falls back to `0x0409` |
 | 11 | string 2, product | `80 06 02 03 09 04 FF 00` | "OCTO" | text shows in sysfs `product` | a short reply is asked again with wLength 2, then bLength (K-msg `usb_string_sub`); a failure leaves the string empty |
 | 12 | string 1, manufacturer | `80 06 01 03 09 04 FF 00` | "Aqua Computer GmbH & Co. KG" | it forms `HID_NAME` (seen, uevent) | as #11 |
 | 13 | string 3, serial | `80 06 03 03 09 04 FF 00` | "10000-00001" | **yes**: it becomes `HID_UNIQ`, which Coldplate uses to tell devices apart (`hidraw.rs:52-57`) | as #11 |
 | 14 | SET_CONFIGURATION 1 | `00 09 01 00 00 00 00 00` | zero-length status | | no interface driver binds |
 | 14a | strings 4, 2, 5 (iConfiguration, iInterface 0 and 1), then 3 again | `80 06 0n 03 09 04 FF 00` | as #11 | string 3 is read again by `usbhid_probe` and becomes `HID_UNIQ` | as #11 |
 
-Order: #2 to #7 in `hub_port_init`, #7a in `hub_port_connect`, #8 to #13
-in `usb_enumerate_device`, #14 from the generic driver's
-`usb_choose_configuration`, #14a from `usb_set_configuration`
-(`usb_cache_string`) and `usbhid_probe`. The order #2 to #14a, SET_IDLE and
-the report descriptor were **seen** in `usbredir.md` run 2. The kernel sends
-no GET_STATUS or `0xEE` string request during this (decoded).
+Order:
+
+- #2 to #7 in `hub_port_init`;
+- #7a in `hub_port_connect`;
+- #8 to #13 in `usb_enumerate_device`;
+- #14 from the generic driver's `usb_choose_configuration`;
+- #14a from `usb_set_configuration` (`usb_cache_string`) and
+  `usbhid_probe`.
+
+The order #2 to #14a, SET_IDLE and the report descriptor were **seen** in
+[usbredir.md](usbredir.md) run 2. The kernel sends no GET_STATUS or `0xEE`
+string request during this (decoded).
 
 ### 3.2 Interface 0
 
@@ -166,10 +186,10 @@ Steady state:
 A feature read or the settings write waits until 200 ms after the
 previous control report (`CTRL_REPORT_DELAY`, `aqc_delay_ctrl_report`).
 The feature 2 save follows the settings write at once, with no wait
-(`aqc_send_ctrl_data` delays once, before the settings write). Which program reads those
-files at plug-in is **open**: lm-sensors or a desktop applet reading
+(`aqc_send_ctrl_data` delays once, before the settings write). Which
+program reads those files at plug-in is **open**. A program reading
 `tempN_offset`, `fan9_pulses` or `pwmN` would cause a GET_REPORT feature 3
-at its own poll rate. Coldplate's `probe` reads only the input files
+at its own poll rate. lm-sensors and desktop applets are candidates. Coldplate's `probe` reads only the input files
 (`ctl:2309-2360`, probe), so it causes none.
 
 If `aquacomputer_d5next` is not loaded, `hid-generic` binds instead. It
@@ -187,19 +207,20 @@ node is open (decoded: `hidraw_open` calls `hid_hw_open`).
 | never sends a status report | hwmon reads return `ENODATA` after 2 s; nothing else happens | K-aqc `aqc_read` |
 | a port reset of a bound device | on usbredir only: `reset` packet, then #2, #5, the configuration and BOS again (`usb_reset_and_verify_device`), SET_CONFIGURATION, and usbhid's `hid_post_reset`: GET_DESCRIPTOR report (compared byte for byte) and SET_IDLE | K-hub, K-usbhid |
 
-Any other user-space program may send standard requests at any time:
-lsusb `-v` read the strings, the BOS and GET_STATUS (seen: lsusb shows them).
-lsusb showed no device qualifier; that the device stalls it is **assumed**.
-The kernel also asked the real OCTO for it at each plug-in (#7a); a
-"not running at top speed" line in its kernel log would mean it answered.
+Any other user-space program may send standard requests at any time. For
+example, `lsusb -v` read the strings, the BOS and GET_STATUS (seen: lsusb
+shows them). It showed no device qualifier; that the device stalls it is **assumed**.
+The kernel also asked the real OCTO for it at each plug-in (#7a). A "not
+running at top speed" line in the kernel log would mean it answered.
 
 ## 4. Coldplate
 
 Coldplate never writes descriptors and never resets the device. All it
 sends goes through hidraw (interface 1) and usbfs (interface 0, bulk).
 Everything in this section is **decoded** from Coldplate's code unless
-marked; its traffic was recorded with usbmon for comparison with the
-Windows software (refvm:5-7, R01), not documented request by request.
+marked. Its traffic was recorded with usbmon for comparison with the
+Windows software (refvm:5-7, R01). That recording is not documented
+request by request.
 
 ### 4.1 How Coldplate's calls reach the wire
 
@@ -257,7 +278,7 @@ rate, not a timer of its own.
 | 3.8 s after the last settings or names write | the save, SET_REPORT output 2 | `octo.rs:21`, `session.rs:5218-5235`; save scheduling at `session.rs:1942`, `3607`, `4045`, `4628` |
 | a profile switch from the Profiles page | `C8 64` and its 12-byte answer; GET_REPORT feature 8; SET_REPORT feature 3 with the stored profile; read-back; save 3.8 s later | `session.rs:4030`, `4138-4155`; A:392-403 |
 | a profile loaded by a global profile, hotkey or rule | `C8 64` and its answer; SET_REPORT feature 3; read-back; save 3.8 s later | `session.rs:1939-1943` |
-| logind says the computer is about to sleep | an owed save at once | `session.rs:5238-5250`, A:351-357 |
+| logind says the host is about to sleep | an owed save at once | `session.rs:5238-5250`, A:351-357 |
 | the service stops | an alarm put back if owed; an owed save at once | `session.rs:844-858`, `5262-5273` |
 
 Coldplate answers to these Windows habits the same way: query before a
@@ -284,9 +305,9 @@ service. `STATUS_TIMEOUT` is 3 s (`ctl:44`).
 | `probe` | hidraw read-only | nothing but status reads for 3 s | `ctl:2154-2237` |
 
 Coldplate releases interface 0 straight after a bulk packet in `info`,
-`override` and `feed`. open-aqua reported that this made later hidraw
-feature requests fail with `EPROTO` on its device (**reported**, P:432-441).
-Coldplate never saw it (P:438-441).
+`override` and `feed`. The open-aqua project reports that this makes later hidraw
+feature requests fail with `EPROTO` on its device (**reported**,
+P:432-441). Coldplate never saw it (P:438-441).
 
 ### 4.5 Answers Coldplate checks
 
@@ -320,7 +341,8 @@ Coldplate never saw it (P:438-441).
 
 `fake_octo.py` was built so that Linux and Coldplate accept a USB/IP device
 (fake:1-30). What it answers is what that pairing needs (decoded from
-fake:704-783, fake:827-835). Details are in `existing-fake.md`.
+fake:704-783, fake:827-835). Details are in
+[existing-fake.md](existing-fake.md).
 
 | Request | The fake's answer |
 |---|---|
@@ -354,7 +376,7 @@ and checked writes against the known ones:
 - Reads tracked: GET_REPORT feature 3 and 8 (refvm:286-290). Interrupt IN
   status reports (refvm:274-277).
 
-The earlier captures are private. Run W recorded Windows 11 against both
+The earlier captures are not published. Run W recorded Windows 11 against both
 devices. See [the paired runs](../windows-guest.md#physical-and-virtual-octo)
 for the comparison and the requests handled by the bridge.
 
@@ -374,7 +396,7 @@ and port resets arrive as usbredir `reset` packets (section 2).
 | 7 | GET_DESCRIPTOR string `0xEE` (MS OS 1.0), langid 0 | `80 06 EE 03 00 00 12 00` | `MSFT100`, vendor code 7 (seen, `descriptors/`) | | Windows notes the result in `HKLM\SYSTEM\CurrentControlSet\Control\UsbFlags\0C70F0110100` (`osvc`) and does not ask again for this VID, PID and bcdDevice | reported (W7, MSOS). Windows 11 did not ask, with MS OS 2.0 in the BOS (seen, W) |
 | 8 | GET_DESCRIPTOR string 0 | `80 06 00 03 00 00 FF 00` | the language list | | | reported (W7); wLength **assumed** |
 | 9 | GET_DESCRIPTOR BOS head, then whole (bcdUSB > `0x0200`) | `80 06 00 0F 00 00 05 00`, then `… 21 00` | 5, then 33 bytes | **yes**; checked: type `0x0F`, capabilities ≥ 1, lengths | head fails: skipped. Head works but the whole fails: enumeration fails. A capability that fails its check: the BOS is ignored | reported (W8: "immediately after the Language ID query") |
-| 10 | MS OS 2.0 descriptor set (Windows 8.1 and later, from the BOS) | `C0 07 00 00 07 00 B2 00` | the 178-byte set (seen, `descriptors/msos20.bin`; `wire.md` 1.5) | **yes**: it names the driver of interface 0 | **assumed**: interface 0 then gets no driver, and the Windows software cannot reach its bulk endpoints | decoded from the BOS and MSOS; seen (W) |
+| 10 | MS OS 2.0 descriptor set (Windows 8.1 and later, from the BOS) | `C0 07 00 00 07 00 B2 00` | the 178-byte set (seen, `descriptors/msos20.bin`; [wire.md](wire.md) 1.5) | **yes**: it names the driver of interface 0 | **assumed**: interface 0 then gets no driver, and the Windows software cannot reach its bulk endpoints | decoded from the BOS and MSOS; seen (W) |
 | 11 | GET_DESCRIPTOR string 3 (serial), langid `0x0409` | `80 06 03 03 09 04 FF 00` | "10000-00001" | printable ASCII, no comma, ≤ 255 bytes, bLength even and > 2 | an invalid serial is dropped and enumeration goes on; the device then gets a port-based instance ID | reported (W7); wLength **assumed** |
 | 12 | GET_DESCRIPTOR string 2 (product), langid `0x0409` | `80 06 02 03 09 04 FF 00` | "OCTO" | shown as the bus-reported description | | reported (W7) |
 | 13 | GET_DESCRIPTOR device qualifier | `80 06 00 06 00 00 0A 00` | a stall (a full-speed-only device) | | success would mean "could run faster"; after the stall Windows went on (seen, W) | reported (W7: only on a USB 1.1 hub at full speed with bcdUSB ≥ `0x0200`); the stall seen (`descriptors/`) |
@@ -383,11 +405,21 @@ Windows checks the order of none of these against the device. W8 warns
 devices not to rely on the order. The simulator must answer each request
 whenever it comes.
 
-Windows 11 sent, in this order (seen, W): device descriptor with wLength
-64, then 18; configuration 255; BOS 255 (at a boot 5, then 33); the MS OS
-2.0 set; strings 3, 0 and 2; the device qualifier; SET_CONFIGURATION 1;
-strings 2 and 5, 4 bytes first, then whole; GET_STATUS; SET_IDLE 0; the
-report descriptor with wLength 124. A reboot of the guest sent the same.
+Windows 11 sent, in this order (seen, W):
+
+1. device descriptor with wLength 64, then 18;
+2. configuration 255;
+3. BOS 255 (at a boot 5, then 33);
+4. the MS OS 2.0 set;
+5. strings 3, 0 and 2;
+6. the device qualifier;
+7. SET_CONFIGURATION 1;
+8. strings 2 and 5, 4 bytes first, then whole;
+9. GET_STATUS;
+10. SET_IDLE 0;
+11. the report descriptor with wLength 124.
+
+A reboot of the guest sent the same.
 
 ### 5.3 Drivers (expected; seen against the simulator)
 
@@ -462,7 +494,7 @@ request not in this file should get a stall (**assumed**).
 | device descriptor | all | VID, PID, bcdDevice pick the drivers; bMaxPacketSize0 |
 | configuration set (65 bytes) | all | interfaces, endpoints, report descriptor length |
 | report descriptor (60 bytes) | Linux, Windows | report lengths: hidraw and hidclass size their buffers from it |
-| serial string | Linux (`HID_UNIQ`), Windows (instance ID), Coldplate | must equal the status and query serial (**assumed**, `wire.md` 1.4) |
+| serial string | Linux (`HID_UNIQ`), Windows (instance ID), Coldplate | must equal the status and query serial (**assumed**, [wire.md](wire.md) 1.4) |
 | BOS and the MS OS 2.0 set | Windows | the driver of interface 0 |
 | status report: ID, length 327, serial, firmware, start count, uptime, `0x0F` | Coldplate, kernel | identity, restart watch, save watch |
 | status rate ≤ 2 s apart | kernel, Coldplate | `ENODATA` after 2 s; Coldplate's "silent" after 2.5 s, lost after 5 s |
@@ -476,16 +508,16 @@ request not in this file should get a stall (**assumed**).
 - Whether the device answers `GET_REPORT` input 1.
 - The device's answer to SET_IDLE, SET_PROTOCOL, GET_STATUS of interface
   and endpoint, GET_INTERFACE.
-- GET_REPORT with a wLength other than the report's length (the Windows
-  software sends 1631 for names, W); a SET_REPORT of wrong length, CRC or
-  structure; an unknown report ID.
-- Why a read 0 ms after a write was once refused, and why every feature
-  request stalled after a write sent straight after another (R:b6,
-  `wire.md` 3). Hosts keep 200 ms anyway.
+- GET_REPORT with a wLength other than the report's length. The Windows
+  software sends 1631 for names (W).
+- A SET_REPORT of wrong length, CRC or structure; an unknown report ID.
+- Why a read 0 ms after a write was once refused (R:b6).
+- Why every feature request stalled after a write sent straight after
+  another (R:b6, [wire.md](wire.md) 3). Hosts keep 200 ms anyway.
 - The phase and jitter of the status report on `0x83`.
-- Bulk IN: whether anything but `C8 64` queues an answer; what happens to an
-  answer the host never reads, and to a second query before the first is
-  read.
+- Bulk IN: whether anything but `C8 64` queues an answer. What happens to
+  an answer the host never reads, and to a second query before the first
+  is read.
 - What a USB bus reset or SET_CONFIGURATION does to the device's state:
   overrides, software sensor values, unsaved settings. A replug of the USB
   lead with the 12 V on kept unsaved settings and did not restart the
@@ -494,8 +526,9 @@ request not in this file should get a stall (**assumed**).
   (open-aqua): its cause, and whether to model it.
 - When the Windows software reads settings and names beyond the window's
   opening (W).
-- Whether the Windows software keeps a bulk IN read pending, and whether
-  it sends the query at a start with a software sensor or override set up.
+- Whether the Windows software keeps a bulk IN read pending.
+- Whether the Windows software sends the query at a start with a software
+  sensor or override set up.
 - What the Windows software does on a late answer or a stalled read.
 - When the Windows software's background service writes the default profile:
   not at install, start or reboot in one run (W).
@@ -520,8 +553,8 @@ request not in this file should get a stall (**assumed**).
 - The old fake announces MS OS 2.0 in its BOS (vendor code 7) but stalls
   every vendor request (fake:83, fake:704-747). A Windows guest would see
   the capability and then fail the request.
-- The old fake stalls SET_REPORT feature 2, the kernel driver's save; so a
-  `pwmN` write against it reports an error after the settings were written
+- The old fake stalls SET_REPORT feature 2, the kernel driver's save. So a
+  `pwmN` write against it reports an error after the settings are written
   (fake:731-735, K-aqc).
 - `docs/architecture.md` says the service takes a sample "once a second"
   (A:22). While a device is open, the code takes one per status report the
@@ -536,17 +569,17 @@ request not in this file should get a stall (**assumed**).
 
 ## Checked
 
-Checked by the completeness critic on 2026-12-09.
+This page was checked against its sources on 2026-12-09.
 
-- 3.1 said the kernel sends no device qualifier request. It does:
-  `hub_port_connect` calls `check_highspeed` for a full-speed device with
-  bcdUSB ≥ `0x0200` whenever any high-speed hub exists, and
-  `usb_get_descriptor` tries 3 times. `usbredir.md` run 2 saw the three
-  requests. Row #7a added; row #14a added for the strings run 2 saw after
+- 3.1: the kernel sends a device qualifier request. `hub_port_connect`
+  calls `check_highspeed` for a full-speed device with bcdUSB ≥ `0x0200`.
+  It does so whenever any high-speed hub exists, and `usb_get_descriptor`
+  tries 3 times. [usbredir.md](usbredir.md) run 2 saw the three requests.
+  Row #7a covers them; row #14a covers the strings run 2 saw after
   SET_CONFIGURATION.
-- 3.4 said every control report of the kernel driver waits 200 ms. The
+- 3.4: not every control report of the kernel driver waits 200 ms. The
   feature 2 save goes straight after the settings write
-  (`aqc_send_ctrl_data`). Fixed.
-- Contradiction 1 (names saved at once) checked against the code:
+  (`aqc_send_ctrl_data`).
+- Contradiction 1 (names saved at once) holds against the code:
   `session.rs:4045`, `4628` and `ctl:1067` confirm the 3.8 s delay.
-  `behaviour.md` repeated the architecture text; fixed there.
+  [behaviour.md](behaviour.md) follows the code.

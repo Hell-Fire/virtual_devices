@@ -1,33 +1,65 @@
 # OCTO behaviour, firmware 1021
 
-What the OCTO does with its settings, as rules a simulator can test. The
-byte layout is in the protocol spec; this file uses it only to name fields.
+This page states what the OCTO does with its settings, as rules a simulator
+can test. It is for anyone who changes or checks the simulator's device
+model.
+
+The byte layout is in [wire.md](wire.md); this page uses it only to name
+fields. This page also defines the evidence marks that every spec page
+uses.
+
+Contents:
+
+- [Evidence and sources](#evidence-and-sources)
+- [Units and number forms](#units-and-number-forms)
+- [Timing](#timing)
+- [Per-fan control: the whole pipeline](#per-fan-control-the-whole-pipeline)
+- [Power preset](#power-preset)
+- [Curve controller](#curve-controller)
+- [Target temperature controller](#target-temperature-controller)
+- [Follow another fan](#follow-another-fan)
+- [Minimum, maximum, hold minimum, fallback](#minimum-maximum-hold-minimum-fallback)
+- [Start boost](#start-boost)
+- [Without a speed signal](#without-a-speed-signal)
+- [Output to speed, voltage, current, power, torque](#output-to-speed-voltage-current-power-torque)
+- [Rounding](#rounding)
+- [Controller sources](#controller-sources)
+- [Controller override](#controller-override)
+- [Alarms](#alarms)
+- [Profiles](#profiles)
+- [Settings in force, the save, power loss](#settings-in-force-the-save-power-loss)
+- [Value ranges, refusals, clamping](#value-ranges-refusals-clamping)
+- [Firmware-dependent behaviour](#firmware-dependent-behaviour)
+- [RGBpx](#rgbpx)
+- [How the demo drives the model](#how-the-demo-drives-the-model)
+- [Not measured](#not-measured)
+- [Checked](#checked)
 
 ## Evidence and sources
 
 | Mark | Meaning |
 |---|---|
-| seen | in a USB recording, or read from the device |
+| seen | in a USB recording, or read from the device. A dump read from the device counts |
 | measured | behaviour measured on the device (firmware 1021) |
 | reported | another project says so; named after it |
-| decoded | worked out from byte positions or from numbers in a dump |
+| decoded | worked out from byte positions or from numbers in a dump; the field was not changed on purpose |
 | assumed | not shown; the words after it say what it rests on. "assumed (model)" means Coldplate's firmware model does it and nothing measured contradicts it |
 | open | not known |
 
 | Code | Source |
 |---|---|
-| B | `Coldplate/docs/devices/octo-behaviour.md`, line numbers |
+| B | [Coldplate](https://github.com/sknowledge1/Coldplate) `docs/devices/octo-behaviour.md`, line numbers |
 | P | `Coldplate/docs/devices/octo-protocol.md`, line numbers |
 | A | `Coldplate/docs/architecture.md`, line numbers |
 | F | `Coldplate/crates/coldplate-ui/src/firmware.rs`, line numbers |
 | D | `Coldplate/crates/coldplate-ui/src/demo.rs`, line numbers |
 | S | `Coldplate/crates/coldplate-proto/src/octo/setting.rs` and `bulk.rs`, line numbers |
-| X | `virtual_OCTO/fixtures/octo-1021/`: `input-01.bin` (status), `feature-03.bin` (settings), `probe.txt` |
-| R | bench runs on the real OCTO, 12 Dec 2026, firmware 1021, output 8 only; cited by test, as R:b1. Reports in `local/bench/` (not tracked) |
-| W | `docs/windows-guest.md`: the Windows software in a Windows guest, against the simulator |
+| X | `fixtures/octo-1021/` in this repository: `input-01.bin` (status), `feature-03.bin` (settings), `probe.txt` |
+| R | bench runs on the real OCTO, 12 Dec 2026, firmware 1021, output 8 only; cited by test, as R:b1. Reports in `local/bench/` (not published) |
+| W | [windows-guest.md](../windows-guest.md): the Windows software in a Windows guest, against the simulator |
 
-The model in F matched every status report of five measured runs but about
-one in a hundred; the misses fell within a few ms of a D-memory step
+The model in F matched all but about one in a hundred status reports of
+five measured runs. The misses fell within a few ms of a D-memory step
 (measured, B:117-120).
 
 ## Units and number forms
@@ -76,10 +108,9 @@ sensor and controller had changed, with the previous power. Timing is
 from host bulk completion. The fields can come from different instants.
 
 The device's evaluation rate for curve, fallback, follow and boost is
-**open**. Within 1 s, curve and follow outputs moved with a 0.01 K change
-of sensor 1 in the same report (measured, R:b13); so did the target output
-(measured, R:b14). The model
-evaluates them once per status report and runs 40 target loops with that
+**open**. Within 1 s, curve and follow outputs moved in the same report as
+a 0.01 K change of sensor 1 (measured, R:b13). So did the target output
+(measured, R:b14). The model evaluates them once per status report and runs 40 target loops with that
 report's error (F:251-253, D:828-851).
 
 ## Per-fan control: the whole pipeline
@@ -90,7 +121,7 @@ model holds per fan: `running` (start: true),
 the target controller state, and the last `controller` and `output`
 (start: 0). Fans are evaluated in three passes.
 
-```
+```text
 step(settings, source_value(src) -> Option<°C>, overrides[8], turning[8]):
   # pass 1: fans that control themselves
   for f in fans where mode(f) in {preset, target, curve}:
@@ -111,7 +142,7 @@ step(settings, source_value(src) -> Option<°C>, overrides[8], turning[8]):
       result[f].boosting = boosting
 ```
 
-```
+```text
 own(f):
   ov = override[f]
   lay(c) = clamp((c + ov.output_offset) * ov.output_scale / 1000, 0, 100 %)
@@ -198,12 +229,15 @@ Measured below zero, software sensor as source (B:266-281):
 
 ## Target temperature controller
 
-Port of F:6-74 and B:43-120. Per fan state: `memory` (D memory, 0.01 K),
-`integral` (I sum, units of 1/131072 of 0.01 %), `loops` (loop count),
-`held` (last output worked out outside the hysteresis band). All start at 0
-(assumed (model), F:6-12).
+Port of F:6-74 and B:43-120. Each fan holds this state, all starting at 0
+(assumed (model), F:6-12):
 
-```
+- `memory`: D memory, 0.01 K;
+- `integral`: I sum, units of 1/131072 of 0.01 %;
+- `loops`: loop count;
+- `held`: last output worked out outside the hysteresis band.
+
+```text
 const INTEGRAL_FULL = 10000 * 131072            # 1 310 720 000
 one loop (every 25 ms), error e in 0.01 K, all i32 with wrapping:
   integral = clamp(integral +w (I *w e), 0, INTEGRAL_FULL)
@@ -240,12 +274,15 @@ output(e) = held if |e| < hysteresis else worked_out(e)
 
 **D memory** (measured, B:96-116). A step every quarter of the reset time
 (every second at 4 s; every 25 ms at 0 and 0.1 s). Two memories in a row add
-up to the error, so over two steps the D part averages D × e / 8192 (an
-extra P of D / 32). On a ramp of r per step the memory is e/2 + r/4. Over
-the average sits a swing that changes sign every step and never fades; each
-change of the error between two steps changes its size by half that change.
-Measured: P 0, D 1000, reset 4 s, source 1 K above target: output 0.64 % and
-0 in turn, second by second; memory about 2.65 K and -1.65 K in turn.
+up to the error. So over two steps the D part averages D × e / 8192, an
+extra P of D / 32. On a ramp of r per step the memory is e/2 + r/4. Over
+the average sits a swing that changes sign every step and never fades.
+Each change of the error between two steps changes the swing's size by
+half that change.
+
+Measured with P 0, D 1000, reset 4 s and the source 1 K above target. The
+output is 0.64 % and 0 in turn, second by second. The memory is about
+2.65 K and -1.65 K in turn.
 
 **Overflow** (measured, B:67-91). Sums are signed 32-bit without guard.
 16 × P × e wraps when P × e passes 134217727 (above 1342177 / P kelvin).
@@ -272,8 +309,14 @@ gives 0.
 D with errors large enough to overflow: open (B:442). The model wraps it
 the same way (F:60-63).
 
-Measured below zero (B:276-279): target -5 °C, P 2560: source -8, -5.5,
--5 °C give 0; -4.99 °C gives 0.10 %; -4, -2, 0, 3 °C give 10, 30, 50, 80 %.
+Measured below zero (B:276-279), with target -5 °C and P 2560:
+
+| Source | Output |
+|---|---|
+| -8, -5.5, -5 °C | 0 |
+| -4.99 °C | 0.10 % |
+| -4, -2, 0, 3 °C | 10, 30, 50, 80 % |
+
 Target 5 °C at -2 °C gives 0.
 
 **Controller speed presets.** The Windows software's list only fills in
@@ -394,7 +437,7 @@ The demo's current is far above X (61 mA against 3 to 13 mA at about 33 %).
 
 | Rule | Evidence |
 |---|---|
-| Fitting truncates toward zero: out = min + trunc(c × (max − min) / 10000), a floor while min ≤ max | measured with minimum 60 % above maximum 40 %: controller 10.39 % gave 57.93 %, a floor would give 57.92 % (R:b14). Measured: controller 6.67 % with limits 20 % and 60 % gave 22.66 %, not 22.67 % (B:35). Decoded from X: 30.80 % gives 32.87 % (32.876), 31.17 % gives 33.23 % (33.234), limits 3 % and 100 %. Seen: 30.19 % gave 32.28 % (P:82). Decoded from Coldplate's two recorded reports (`golden.md`, `status-01`, `status-02`), limits 3 % and 100 % assumed: all 13 fitted outputs are floored; 27.34 % gives 29.51 % (29.5198), 27.37 % gives 29.54 % (29.5489) |
+| Fitting truncates toward zero: out = min + trunc(c × (max − min) / 10000), a floor while min ≤ max | measured with minimum 60 % above maximum 40 %: controller 10.39 % gave 57.93 %, a floor would give 57.92 % (R:b14). Measured: controller 6.67 % with limits 20 % and 60 % gave 22.66 %, not 22.67 % (B:35). Decoded from X: 30.80 % gives 32.87 % (32.876), 31.17 % gives 33.23 % (33.234), limits 3 % and 100 %. Seen: 30.19 % gave 32.28 % (P:82). Decoded from Coldplate's two recorded reports ([golden.md](golden.md), `status-01`, `status-02`), limits 3 % and 100 % assumed: all 13 fitted outputs are floored; 27.34 % gives 29.51 % (29.5198), 27.37 % gives 29.54 % (29.5489) |
 | Curve interpolation truncates the signed change from the left point toward zero. A fall of 601 over 100 steps takes 6 off after one step | measured (R:b13), decoded from X for a rise |
 | Preset 3333 × 1.234 gave 4112. With offsets +7000 and −5000 at scale 1000 the output hit 10000 and 0 | measured (R:b9) |
 | The model works in f32 and rounds the reported words to nearest (F:218-285, D:890, 901) | differs from the device by 0.01 % at times |
@@ -428,12 +471,13 @@ Whether the reported value and the controller's input include the offset:
 | Unit codes 3, 5 and 8 appear in status. For 3101 all three gave 5403 on the same curve | measured (R:b8) |
 | At power-on: no value | seen (X: all 16 read `0x7FFF`); measured (B:196-198) |
 
-Model (F:96-125, D:832): each value kept with an age; a real value sets age
-0; age grows by the time passed; at age ≥ 15000 ms the value is dropped.
+Model (F:96-125, D:832): each value is kept with an age. A real value sets
+age 0. The age grows by the time passed. At age ≥ 15000 ms the value is
+dropped.
 
-**Flow sensor.** Pulses per litre at settings `0x06` (seen; Coldplate and
-the kernel driver take 10..1000, reported); correction factor at `0x08`,
-0.01 %, signed (seen, P:124). The Windows software's sensor choices only
+**Flow sensor.** Pulses per litre sit at settings `0x06` (seen). Coldplate
+and the kernel driver take 10..1000 (reported). The correction factor sits
+at `0x08`, 0.01 %, signed (seen, P:124). The Windows software's sensor choices only
 set the pulses (seen, P:534-546). How pulses and correction give the flow:
 **open**. With no flow meter the flow reads 0 (seen, P:67; X). The unit in
 which a controller reads the flow: **open**; Coldplate assumes 0.1 l/h read
@@ -446,7 +490,7 @@ channels 0..9 (seen, P:404-421). Channels 0..7 are fans 1..8 (fan 8 seen,
 others assumed). Channels 8 and 9 are the strips' brightness, scale only
 (channel 8 seen, 9 assumed).
 
-```
+```text
 curve, target: lay((controller(source + input_offset) + output_offset) * scale / 1000)
 preset:        lay((preset + input_offset + output_offset) * scale / 1000)
 lay(x) = clamp(trunc(x), 0, 100 %)    # R:b9
@@ -495,9 +539,9 @@ Model (F:288-325): `now` bit set at once when the condition holds;
 device. A simulator should add the measured delays.
 
 **Forgetting** (A:293-299). Coldplate writes the switch off without a save,
-which clears the `0x13B` bit, and writes it back on once the status report
-no longer marks it, after 5 s. The device facts behind it: the earlier bit
-clears when its switch goes off (measured, B:222-224).
+which clears the `0x13B` bit. After 5 s, once the status report leaves the
+bit clear, it writes the switch back on. The device fact behind it: the
+earlier bit clears when its switch goes off (measured, B:222-224).
 
 **Signal output** at settings `0x64F` (seen, P:302). None measured: nothing
 was connected (B:432).
@@ -511,16 +555,20 @@ was connected (B:432).
 
 Whether it acts on alarms raised now or on the earlier word, and whether a
 pulse comes per new alarm: **open**. Coldplate assumes it acts on alarms
-raised now: a new alarm, a fan at rest with its speed alarm on, a mode
-change while an alarm is raised, any change to mode 3, or clearing the last
-raised alarm in mode 3 (A:400, 416).
+raised now (A:400, 416). These count as acting:
+
+- a new alarm;
+- a fan at rest with its speed alarm on;
+- a mode change while an alarm is raised;
+- any change to mode 3;
+- clearing the last raised alarm in mode 3.
 
 ## Profiles
 
 | Rule | Evidence |
 |---|---|
 | The device holds only the active profile number, 1..4, at settings `0x65C` | seen for 1, 2, 3; 4 assumed (P:306) |
-| The profiles' contents live on the computer | seen (P:460-463, 530) |
+| The profiles' contents live on the host | seen (P:460-463, 530) |
 | A switch is a whole settings write with the new number at `0x65C`, then the save. Before it the host sends the device query and reads the names | seen (P:465-467) |
 | Choosing the active profile: query and names read, nothing written | seen (P:469-471) |
 | The query `C8 64` answers 12 bytes with the active profile at byte 9 | seen (P:443-456) |
@@ -552,19 +600,19 @@ with the file's profile number, 3.85 s later the save (seen, P:518).
 | At power-on: saved settings and names; overrides neutral; no software sensor values | seen and assumed as above (B:192-198) |
 | Start count `0x18` rises by 1 per start; uptime `0x14` restarts at 0 | seen (P:59-60) |
 | A restart is a USB re-enumeration: Coldplate reopens the device | A:331-334 |
-| The computer's switch-off, restart and suspend to memory cut the device's 12 V on the computer measured | measured (B:192-197) |
+| On the measured host, its switch-off, restart and suspend to memory cut the device's 12 V | measured (B:192-197) |
 | Controller state at power-on (running, I sum, D memory) | open; model: running, all 0 |
 
 **Status `0x0F`, settings checksum** (seen, P:58, measured,
 R:b1). After a save it shows the checksum of the settings in force, by the
 next report (see "Timing"). After a write without a save it shows the
-checksum of the settings in force before that write, for each of a row of
-unsaved writes: `119C`, `5C1F`, `8A9A` for three (R:b1). A names write
-leaves it (R:b1). Whether a write stores the settings before it: open. X:
+checksum of the settings in force before that write. That holds for each
+of a row of unsaved writes: `119C`, `5C1F`, `8A9A` for three (R:b1). A
+names write leaves it (R:b1). Whether a write stores the settings before it: open. X:
 settings checksum `0x119C`, status `0x0F` `0x119C`. Coldplate warns when a
 save does not show within 5 s (A:371).
 
-```
+```text
 on settings write: status_0x0F = crc(settings in force before the write)   # measured
                    settings = new
 on names write:    status_0x0F unchanged                                    # measured
@@ -581,9 +629,9 @@ hour without power) and on 2026-11-28 after a day off. Why: **open**.
 passes a multiple of 1200 s (seen, P:61). The total need not be a multiple
 of 1200 (X: 53169021). Across a half-hour power cut it rose 7204 s over
 9267 s (P:61). What happens to the partial 1200 s at a power cut: **open**.
-Each device start adds 1, modulo 1200 (decoded from three reports:
-`0x1C` − `0x18` modulo 1200 is 1199 in X, `status-01` and `status-02`;
-starts 4188, 4192, 4222). Whether a start adds 1 or 1201 cannot be told
+Each device start adds 1, modulo 1200. This is decoded from three reports
+with starts 4188, 4192 and 4222. In X, `status-01` and `status-02`, `0x1C`
+− `0x18` modulo 1200 is 1199. Whether a start adds 1 or 1201 cannot be told
 from these. The 7204 of P:61 (6 × 1200 + 4) fits four starts in that span.
 
 ## Value ranges, refusals, clamping
@@ -629,8 +677,8 @@ B:377-378, 436).
 | Twelve 70-byte LED controller records, 0..5 strip 1, 6..11 strip 2; 90 LEDs per strip | seen (P:204, 213) |
 | Strip brightness override: channels 8, 9 of packet `0x0C`, scale only | seen for 8 (P:420-421) |
 | Sound packets `0x0A`, 51 bytes, about 31 a second during playback, four bytes per controller | seen (P:291-296, W, wire.md 9.3) |
-| Screen lighting packets `0x0B`, 364 bytes, about 31 a second per AMBIENTpx controller; the computer computes the colours | seen (W, wire.md 9.5) |
-| AMBIENTpx keeps its settings on the computer; only its Background colour reaches the record, as colour 0 | seen (P:260, W) |
+| Screen lighting packets `0x0B`, 364 bytes, about 31 a second per AMBIENTpx controller; the host computes the colours | seen (W, wire.md 9.5) |
+| AMBIENTpx keeps its settings on the host; only its Background colour reaches the record, as colour 0 | seen (P:260, W) |
 
 ## How the demo drives the model
 
@@ -664,7 +712,7 @@ Port of D:116-182, 805-943. Useful as a reproducible test environment.
 | How the device takes a limit away; name length of an LED controller; bar ends when dragged | B:438 |
 | Curve controller running after power-on | B:440 |
 | Factor D large enough to overflow | B:442 |
-| Why a read 0 ms after a write was refused once, and why every feature request stalled after a write sent straight after another (`wire.md` 3) | R:b6 |
+| Why a read 0 ms after a write was refused once, and why every feature request stalled after a write sent straight after another ([wire.md](wire.md) 3) | R:b6 |
 | `>` or `>=` for the temperature alarm | R:b18 |
 | Override lost at power loss | B:185-187; P:429-430 |
 | Whether a write stores the settings before it | P:58 |
@@ -685,16 +733,16 @@ Port of D:116-182, 805-943. Useful as a reproducible test environment.
 
 ## Checked
 
-Checked by the completeness critic on 2026-12-09.
+This page was checked against its sources on 2026-12-09.
 
-- "Coldplate saves names at once" (A:267-270) was wrong for the code: a
-  names write is saved 3.8 s later (`session.rs` 4045, 4628; `main.rs`
-  1067). Fixed in "Settings in force".
+- A:267-270 says Coldplate saves names at once. The code saves a names
+  write 3.8 s later (`session.rs` 4045, 4628; `main.rs` 1067). "Settings
+  in force" follows the code.
 - Rounding: the two status reports in `fixtures/golden/vectors.json` add 13
-  floored fitted outputs. Added.
+  floored fitted outputs.
 - Torque: one reading in `status-01` does not follow from the reported
-  words. Added.
+  words.
 - Operating seconds: the three known reports show +1 per start, modulo
-  1200. Added; the demo's rule (D:923) has no such step.
-- F, D, B and P lines cited for the model, the follower rule, the I unit
-  wording and the alarm model were read and match.
+  1200. The demo's rule (D:923) has no such step.
+- The F, D, B and P lines cited for the model, the follower rule, the I
+  unit wording and the alarm model match.

@@ -1,19 +1,38 @@
 # OCTO wire format
 
-Every byte the OCTO (USB `0c70:f011`, firmware 1021) sends, and every byte a
-host sends it. Enough to rebuild the first and parse the second. Control
-behaviour is out of scope here, except where it decides a byte.
+This page lists every byte the OCTO (USB `0c70:f011`, firmware 1021) sends,
+and every byte a host sends it. It is for anyone who builds or checks the
+simulator's reports and descriptors.
+
+It gives enough to rebuild the first and parse the second. Control behaviour
+is in [behaviour.md](behaviour.md), except where it decides a byte. Who sends
+which request, and when, is in [hosts.md](hosts.md).
+
+Contents:
+
+- [Conventions](#conventions)
+- [1. USB device](#1-usb-device)
+- [2. HID report descriptor](#2-hid-report-descriptor)
+- [3. How hosts carry each report](#3-how-hosts-carry-each-report)
+- [4. Checksum](#4-checksum)
+- [5. Status report `0x01`](#5-status-report-0x01)
+- [6. Settings report `0x03`](#6-settings-report-0x03)
+- [7. Save report `0x02`](#7-save-report-0x02)
+- [8. Names report `0x08`](#8-names-report-0x08)
+- [9. Bulk interface 0](#9-bulk-interface-0)
+- [10. Identity numbers](#10-identity-numbers)
+- [11. Bytes of unknown meaning](#11-bytes-of-unknown-meaning)
+- [Checked](#checked)
 
 ## Conventions
 
-| Word | Meaning |
-|---|---|
-| **seen** | in a USB recording, or read from the device (the dump in `fixtures/octo-1021/` counts as read) |
-| **measured** | behaviour measured on the device |
-| **reported** | another project says so |
-| **decoded** | worked out from byte positions and values; the field was not changed on purpose |
-| **assumed** | not shown; the words after it say what it rests on |
-| **open** | not known |
+The evidence marks **seen**, **measured**, **reported**, **decoded**,
+**assumed** and **open** are defined in
+[behaviour.md](behaviour.md#evidence-and-sources). Here the dump in
+`fixtures/octo-1021/` counts as read from the device.
+
+Short forms name lines in [Coldplate](https://github.com/sknowledge1/Coldplate)
+and files in this repository:
 
 | Short form | File |
 |---|---|
@@ -26,8 +45,8 @@ behaviour is out of scope here, except where it decides a byte.
 | `dev/octo.rs:n`, `hidraw.rs:n`, `usbfs.rs:n` | Coldplate `crates/coldplate-device/src/<file>` |
 | `desc`, `rdesc`, `in01`, `f03`, `f08`, `lsusb`, `probe`, `uevent` | `fixtures/octo-1021/` files `usb-descriptors.bin`, `hid-report-descriptor-hidraw5.bin`, `input-01.bin`, `feature-03.bin`, `feature-08.bin`, `lsusb-v.txt`, `probe.txt`, `uevent-hidraw5.txt` |
 | `descriptors/` | `fixtures/octo-1021/descriptors/`: descriptors read from the real OCTO on 9 Dec 2026 |
-| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not tracked) |
-| `W` | `docs/windows-guest.md`, Windows 11 with the physical and virtual OCTO in separate guests |
+| `R:b1` and the like | bench runs on the real OCTO, 12 Dec 2026, by test; reports in `local/bench/` (not published) |
+| `W` | [windows-guest.md](../windows-guest.md), Windows 11 with the physical and virtual OCTO in separate guests |
 
 - Report fields are big-endian (P:23). USB descriptor fields are
   little-endian, as USB defines.
@@ -73,7 +92,7 @@ behaviour is out of scope here, except where it decides a byte.
 No device qualifier is printed by lsusb, though it asks a USB 2.x device
 for one. So the device does not return one (decoded, lsusb). A simulator
 should stall that request (assumed). Linux asks for it at each plug-in,
-three times on a stall (`hosts.md` 3.1, #7a).
+three times on a stall ([hosts.md](hosts.md) 3.1, #7a).
 
 ### 1.3 Configuration descriptor set
 
@@ -177,7 +196,7 @@ defines, and **seen** in `descriptors/string0.bin` … `string5.bin`
 The BOS, 33 bytes, **seen** in `descriptors/bos.bin`; lsusb's fields
 agree:
 
-```
+```text
 05 0F 21 00 01
 1C 10 05 00  DF 60 DD D8 89 45 C7 4C 9C D2 65 9D 9E 64 8A 9F  00 00 03 06  B2 00  07  00
 ```
@@ -276,8 +295,8 @@ interface.
 
 Host details:
 
-- Linux hidraw asks a feature report with `HIDIOCGFEATURE(len)`, the buffer
-  starting with the report ID. usbhid then sends wLength = len, ID included
+- Linux hidraw asks a feature report with `HIDIOCGFEATURE(len)`. The buffer
+  starts with the report ID. usbhid then sends wLength = len, ID included
   (`hidraw.rs:232-258`, `hidraw.rs:391-403`; kernel behaviour **reported**).
   Coldplate asks exactly 1631 and 1013 (`dev/octo.rs:165-187`).
 - A hidraw `write()` of the save goes out as SET_REPORT, output, because
@@ -288,8 +307,9 @@ Host details:
   1631 (seen, W). What the device does with a GET_REPORT whose wLength is
   not the report's length is **open**. Answering `min(wLength, length)`
   bytes is **assumed**; Windows took that answer (W).
-- A settings write took about 55 ms from submit to completion, a names
-  write about 35 ms, a settings read about 55 ms (measured, R:b1, R:b6).
+- A settings write takes about 55 ms from submit to completion. A names
+  write takes about 35 ms, a settings read about 55 ms (measured, R:b1,
+  R:b6).
 - What it does with a SET_REPORT of the wrong length, a wrong checksum, or a
   structure version other than 2 is **open**.
 - A settings or names write reads back as sent: Coldplate compares every
@@ -303,8 +323,8 @@ Host details:
   each, with the new settings. Of three reads 0 ms after, one was refused
   with `EPIPE` in 4.3 ms (measured, R:b6). The Coldplate service also read
   the device then, so the cause is **open**.
-- In one run (R:b6) two settings writes 56 ms apart (output 8 at 13 % and
-  14 %) were both taken; a read 200 ms later showed the second. The device
+- In one run (R:b6), two settings writes 56 ms apart (output 8 at 13 % and
+  14 %) were both taken. A read 200 ms later showed the second. The device
   then answered a settings read and took a third write (15 %). The next
   write (16 %), sent straight after it, was not taken. A control request
   hung for 5 s (`ETIMEDOUT`); the timing fits that 16 % write. After that
@@ -333,7 +353,7 @@ Host details:
 | Used by | reports `0x03`, `0x08`, `0x02`; bulk packets `0x04`, `0x0A`, `0x0C` |
 | Not used by | status `0x01`; device query `C8 64` and its answer |
 
-```
+```text
 crc = 0xFFFF
 for b in data[1 : len-2]:
     crc ^= b
@@ -372,7 +392,7 @@ Signed fields are two's complement. "No value" is `0x7FFF` (P:62).
 | `0x11` | 3 | unknown | `00 01 00` | open; constant in four reports |
 | `0x14` | 4 | time since start, 0.1 s | `00 0B EF 41` = 78 214.5 s | seen (P:59) |
 | `0x18` | 4 | device starts | `00 00 10 7E` = 4222 | seen (P:60) |
-| `0x1C` | 4 | seconds run in all; rises by 1200 each time `0x14` passes a multiple of 1200 s, and by 1 (modulo 1200) at each start | `03 2B 4B 7D` = 53 169 021 | value assumed, steps seen (P:61); +1 per start decoded (`behaviour.md`, Operating seconds) |
+| `0x1C` | 4 | seconds run in all; rises by 1200 each time `0x14` passes a multiple of 1200 s, and by 1 (modulo 1200) at each start | `03 2B 4B 7D` = 53 169 021 | value assumed, steps seen (P:61); +1 per start decoded ([behaviour.md](behaviour.md), Operating seconds) |
 | `0x20` | 29 | live; `0x21` + 2n (n = 0..7) fan n's current in 0.5 mA, the rest unknown | see 5.4 | decoded hint; rest open |
 | `0x3D` + 2n | 2 | temperature sensor n (0..3), 0.01 °C, signed (assumed); `0x7FFF` not connected | `0D 3B` = 33.87 °C, then `7F FF` × 3 | seen (P:62) |
 | `0x45` + 2n | 2 | software sensor n (0..15), the number last sent, any unit; `0x7FFF` none | `7F FF` × 16 | seen (P:63) |
@@ -423,12 +443,12 @@ Dump:
 Checks on the dump (decoded):
 
 - Torque is rounded down: fan 1 gives 25.67, sent 25; fan 5 7.84, sent 7.
-  The device works from finer readings than the words: in Coldplate's
-  `status-01` (`golden.md`) fan 1 reads 14 cW at 478 rpm, torque 28, where
-  the words give 27.97.
+  The device works from finer readings than the words. In Coldplate's
+  `status-01` ([golden.md](golden.md)), fan 1 reads 14 cW at 478 rpm and
+  torque 28, where the words give 27.97.
 - `0x77` = sum of fan currents (30); `0x79` = sum of fan powers (32).
 - Output power = minimum + controller output × (maximum − minimum) / 10000,
-  rounded down: fan 1, 300 + 3080 × 0.97 = 3287.6, sent 3287; fan 7,
+  rounded down. Fan 1: 300 + 3080 × 0.97 = 3287.6, sent 3287. Fan 7:
   3323.49, sent 3323. The protocol notes give 30.19 % → 32.28 % (P:82).
 - Fan 7 shows 929 rpm at 0 mA and 0 W; fan 8 shows 0 V.
 
@@ -508,7 +528,7 @@ Still unknown and live are `0x20` (1 or 2) and `0x39..0x3A`.
 Meaning **open**.
 
 The simulator writes the words at `0x21` + 2n from each fan's current in
-0.5 mA, and the current field (fan base + 4) as word / 2, floored. It
+0.5 mA. It writes the current field (fan base + 4) as word / 2, floored. It
 interpolates `0x31` over the measured range. The remaining unknown
 bytes come from the dump.
 
@@ -620,9 +640,12 @@ Values like 3229 and 8059 are one unit low. The Windows software's float
 round trip does that (assumed, P:550-553; seen, W: a write lowered two
 more points by 0.01 %). The device stores them as written.
 
-P above 32767, curve points out of order or sharing a temperature, and a
-minimum above the maximum (6.2) are stored and read back as written
-(measured, R:b13, R:b14).
+The device stores these as written and reads them back unchanged (measured,
+R:b13, R:b14):
+
+- P above 32767;
+- curve points out of order or sharing a temperature;
+- a minimum above the maximum (6.2).
 
 ### 6.4 Gap after the channels
 
@@ -661,17 +684,42 @@ LED controller record (P:209-223, `rgbpx.rs:86-108, 335-393`):
 | +22 + 2i | 2 | parameter i (0..11), s16 |
 | +46 + 4c | 4 | colour c (0..5): hue u16 (0..1535, degrees × 1535 / 360 rounded down), saturation u8, value u8 |
 
-Effect codes: `01` single colour, `02` breathing, `03` rotating rainbow,
-`04` blinking, `05` colour change, `07` sequence, `08` scanner, `09` laser,
-`0A` wave, `0B` colour sequence, `0C` colour shift, `0D` bar graph, `0E`
-flame, `0F` rain, `10` snowfall, `11` stardust, `12` colour switch, `13`
-swiping rainbow, `14..17` sound effects, `18` AMBIENTpx, `21` colour
-gradient. `06` and `19..20` are stored and read back, LEDs dark
-(**reported**, P:262). Parameters and flags per effect: P:242-262.
+Effect codes:
 
-Dump records 0..5 (strip 1). Every one has flags `0x0000` except record 4
-(`0x0006`), source `0xFFFF`, attenuation 15 and 25, speed curve 0 → 1000 at
-1 → 100, brightness curve 0 → 1000 at 1 → 255.
+| Code | Effect |
+|---|---|
+| `01` | single colour |
+| `02` | breathing |
+| `03` | rotating rainbow |
+| `04` | blinking |
+| `05` | colour change |
+| `07` | sequence |
+| `08` | scanner |
+| `09` | laser |
+| `0A` | wave |
+| `0B` | colour sequence |
+| `0C` | colour shift |
+| `0D` | bar graph |
+| `0E` | flame |
+| `0F` | rain |
+| `10` | snowfall |
+| `11` | stardust |
+| `12` | colour switch |
+| `13` | swiping rainbow |
+| `14..17` | sound effects |
+| `18` | AMBIENTpx |
+| `21` | colour gradient |
+
+`06` and `19..20` are stored and read back, LEDs dark (**reported**,
+P:262). Parameters and flags per effect: P:242-262.
+
+Dump records 0..5 (strip 1) share these values:
+
+- flags `0x0000`, except record 4 (`0x0006`);
+- source `0xFFFF`;
+- attenuation 15 and 25;
+- speed curve 0 → 1000 at 1 → 100;
+- brightness curve 0 → 1000 at 1 → 255.
 
 | Rec | Offset | First | Count | Effect | Parameters (non-zero) | Colours hue/sat/val |
 |---|---|---|---|---|---|---|
@@ -685,9 +733,10 @@ Dump records 0..5 (strip 1). Every one has flags `0x0000` except record 4
 Records 6..11 (`0x4AB 0x4F1 0x537 0x57D 0x5C3 0x609`) equal records 0..5
 byte for byte, except byte +0 = `01` (seen, f03).
 
-The dump's attenuation (15, 25) and curves (0..1000, low end 1) are not
-the values the Windows software writes when an effect is chosen (10, 15;
-0..100; P:217, `rgbpx.rs:411-436`). Where they come from is **open**.
+The dump's attenuation (15, 25) and curves (0..1000, low end 1) differ from
+what the Windows software writes when an effect is chosen. It writes 10, 15
+and 0..100 (P:217, `rgbpx.rs:411-436`). Where the dump's values come from is
+**open**.
 
 ### 6.6 Alarms and profile
 
@@ -762,8 +811,8 @@ checksum at `0x3F3` (P:314-324, `names.rs:10-39`). Written whole. **seen**
 - The Windows software writes Latin-1, one byte a character: `ü` as `FC`
   (seen, W). How it shows a 24-byte name is **open**.
 - After a power cut without a save, the device came back with `Fan 5 `,
-  `Fan 6 `, `Fan 7 `, `Fan 8 ` (trailing space), `Sensor 1`, and a single
-  space in slot 25. These are the factory names (assumed, P:333).
+  `Fan 6 `, `Fan 7 `, `Fan 8 ` (trailing space) and `Sensor 1`. Slot 25
+  held a single space. These are the factory names (assumed, P:333).
 
 ## 9. Bulk interface 0
 
@@ -809,14 +858,14 @@ is **open**. That it sends nothing on `0x81` except the query answer is
   as a value (P:387, `bulk.rs:16, 38-41`).
 - With no source, slot = `7F FF`, unit `00` (`bulk.rs:55`).
 - Device side (seen, P:394-402; B:163): a value shows at `0x45 + 2n` from
-  the next status report. After 15.0 to 15.1 s with no value it shows
-  `0x7FFF`. `0x7FFF` does not renew the 15 s. `0x8000` and `0x7FFE` count
-  as values (measured on sensor 16, R:b8).
+  the next status report. After 15.0 to 15.1 s with no value, the slot
+  shows `0x7FFF`. Sending `0x7FFF` does not renew the 15 s. The values
+  `0x8000` and `0x7FFE` count as values (measured on sensor 16, R:b8).
 - Status echoes units at `0x65 + n`. Sensor 16 showed 3, 5 and 8 at `0x74` and cleared it on expiry (R:b8).
 
 Recorded packets (seen, `bulk.rs:147-175`):
 
-```
+```text
 04 0D D2 7F FF ×15 05 00 ×15 62 3E                    sensor 1 = 3538, unit 5
 04 00 7B 00 1A 00 0C 7F FF ×13 03 00 07 00 ×13 A8 09  1.23 °C, 26 (unit 0), 12 W
 ```
@@ -912,10 +961,10 @@ packet holds only LED values. No checksum. **seen** (W) unless marked. See
   packets 0.2 s later, without a closing packet. The other records'
   packets went on.
 - Choosing AMBIENTpx wrote the record with effect `18`, flags 0, source
-  `FFFF`, attenuation 10 and 15, parameters 0, a speed curve 0 → 100 with
-  speeds 0 and 255, and a brightness curve 0 → 100 with 0 and 255. Colour 0
-  holds the panel's Background colour. The panel's other settings stay on
-  the computer (P:260).
+  `FFFF`, attenuation 10 and 15 and parameters 0. The speed curve ran
+  0 → 100 with speeds 0 and 255. The brightness curve ran 0 → 100 with 0
+  and 255. Colour 0 holds the panel's Background colour. The panel's other
+  settings stay on the host (P:260).
 - Strip brightness at `0x304`, 100 % to 50 % and back, left the packets
   unchanged.
 - What the device does with these packets, with the Background colour and
@@ -964,14 +1013,14 @@ The simulator sends these as the dump has them.
 
 ## Checked
 
-Checked by the completeness critic on 2026-12-09.
+This page was checked against its sources on 2026-12-09.
 
-- Section 3: P:105 had no test of the kernel driver's feature 2 save.
-  R:b2 later confirmed the acknowledgement and checksum change.
-- 6.3: the one-unit-low curve values rest on an assumption in P:550-553.
-  Marked.
-- `0x1C`: +1 per start added from three reports.
-- 1.2: Linux asks for the device qualifier (`hosts.md` #7a). Added.
-- 5.1: one torque in `status-01` does not follow from the words. Added.
-- Every dump value in sections 5, 6 and 8 was decoded again from the
-  fixture files and matches.
+- Section 3: P:105 has no test of the kernel driver's feature 2 save.
+  R:b2 confirms the acknowledgement and checksum change.
+- 6.3: the one-unit-low curve values rest on an assumption in P:550-553,
+  and are marked so.
+- `0x1C`: +1 per start comes from three reports.
+- 1.2: Linux asks for the device qualifier ([hosts.md](hosts.md) #7a).
+- 5.1: one torque in `status-01` does not follow from the words.
+- Every dump value in sections 5, 6 and 8 decodes again from the fixture
+  files and matches.

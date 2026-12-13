@@ -1,22 +1,35 @@
 # Golden byte vectors
 
-The byte vectors in Coldplate's tests, for checking the simulator against.
-The data is in `fixtures/golden/vectors.json`. This page says what each
-vector holds and how well it is known.
+This page describes the byte vectors from Coldplate's tests, which the
+simulator is checked against. It is for anyone who writes or reads a
+simulator test that uses them.
 
-Taken from Coldplate commit `d816c6d`. Paths below are relative to the
-Coldplate checkout. `octo/` means `crates/coldplate-proto/src/octo/`.
+The data is in
+[`fixtures/golden/vectors.json`](../../fixtures/golden/vectors.json). This
+page says what each vector holds and how well it is known. The field
+layouts are in [wire.md](wire.md).
+
+The vectors come from [Coldplate](https://github.com/sknowledge1/Coldplate)
+commit `d816c6d`. Paths below are relative to the Coldplate checkout.
+`octo/` means `crates/coldplate-proto/src/octo/`.
+
+Contents:
+
+- [Evidence words](#evidence-words)
+- [JSON shape](#json-shape)
+- [Transports](#transports)
+- [Serial numbers](#serial-numbers)
+- [Vectors](#vectors)
+- [Rules the tests show without bytes](#rules-the-tests-show-without-bytes)
+- [Tests left out](#tests-left-out)
+- [Open points](#open-points)
+- [Contradictions](#contradictions)
+- [Checked](#checked)
 
 ## Evidence words
 
-| Word | Meaning |
-|---|---|
-| seen | in a USB recording of the Windows software, or read from the device |
-| measured | behaviour measured on the device |
-| reported | another project says so |
-| decoded | from byte positions |
-| assumed | worked out, not shown |
-| open | not known |
+The marks are defined in [behaviour.md](behaviour.md#evidence-and-sources).
+Here **seen** covers a USB recording of the Windows software.
 
 Each vector has two such marks:
 
@@ -52,10 +65,10 @@ A made-up vector is kept only when it shows a documented rule.
 The file holds 117 vectors. It parses with
 `python3 -I -c 'import json;json.load(open("fixtures/golden/vectors.json"))'`.
 
-Each checksum the tests assert was checked again with CRC-16/USB when the
-file was made: `34 C6`, `62 3E`, `A8 09`, `18 0A` and `2C 05`. Where a test
-asserts only some bytes of a packet, the whole packet was built from the
-neutral packet and its CRC was computed. The `meaning` says so.
+Each checksum the tests assert matches CRC-16/USB: `34 C6`, `62 3E`,
+`A8 09`, `18 0A` and `2C 05`. Some tests assert only some bytes of a packet.
+For those, the whole packet is built from the neutral packet with a
+computed CRC, and the `meaning` says so.
 
 ## Transports
 
@@ -159,8 +172,8 @@ them in `values.undocumented_bytes`.
 ### Settings fields (host to device)
 
 Every vector in this group has `base` set to the test's blank report:
-zeros, `0x00 = 03`, `0x02 = 02`, then sealed. The tests write one setting
-and compare the bytes (`octo/settings.rs` 270-280).
+zeros, `0x00 = 03`, `0x02 = 02`, then sealed. The tests write one setting.
+Then they compare the bytes (`octo/settings.rs` 270-280).
 `changing_a_setting_touches_only_its_own_bytes_and_the_checksum`
 (`octo/settings.rs` 501) checks that each setting changes only its own
 bytes and the CRC. That rule is Coldplate's own, but the simulator's write
@@ -212,7 +225,8 @@ The brightness is percent × 2.55 as a double, rounded half to even
 (`octo/rgbpx.rs` line 12). 10 % gives 26, 30 % gives 76 and 50 % gives 127.
 
 Pulses per litre written at `0x06`. Only `0x06..0x07` change, and the save
-follows 3.83 s later (seen, octo-protocol.md "Kept on the computer").
+follows 3.83 s later (seen, octo-protocol.md, section "Kept on the
+computer").
 
 | S | Sensor | C1 water > 7 mm | C2 water ≤ 7 mm | C3 DP Ultra > 7 mm | C4 DP Ultra ≤ 7 mm |
 |---|---|---|---|---|---|
@@ -230,9 +244,17 @@ follows 3.83 s later (seen, octo-protocol.md "Kept on the computer").
 |---|---|---|---|---|---|
 | `names-fan8` | `0x0AB` | `"Header 8 xy"` + 13 × `00` | slot 7 (fan 8), zero padded | Windows software | `octo/names.rs` 255 |
 
-Slot offsets asserted by `octo/names.rs` 236 (recorded): fan 1 `0x003`, LED
-controller 1 `0x0C3`, sensor 1 `0x1E3`, flow `0x243`, second slot `0x25B`,
-software sensor 1 `0x273`. A slot is 24 bytes and holds at most 23
+`octo/names.rs` 236 asserts these slot offsets (recorded):
+
+| Slot | Offset |
+|---|---|
+| fan 1 | `0x003` |
+| LED controller 1 | `0x0C3` |
+| sensor 1 | `0x1E3` |
+| flow | `0x243` |
+| second slot | `0x25B` |
+| software sensor 1 | `0x273` |
+ A slot is 24 bytes and holds at most 23
 characters (`octo/names.rs` lines 10-13).
 
 ### Bulk software sensors (host to device)
@@ -309,7 +331,7 @@ Colours: `00FF00` → `01 FF FF FF`, `0000FF` → `03 FF FF FF`, `FFFFFF` →
 | Coldplate sends nothing to firmware 1 (update mode) or below 1000. Two odd status reports pass, and the third gives the verdict | `session.rs` 6731, 6750, 6769; `versions.rs` 3-7 | Coldplate's rule |
 | No override packet goes to firmware below 1017 | `session.rs` 6705; `versions.rs` 5 | Coldplate's rule; source open |
 | A restart is detected when the uptime falls and the starts count rises, and `0x0F` then shows the settings in force | `session.rs` 6966 with `status-01`, `status-02` | seen (octo-protocol.md `0x0F`, Starting again in octo-behaviour.md) |
-| Coldplate takes a `0x0F` value as its own only when it is the checksum of its latest write; the checksum of an earlier write of its own counts as a change made elsewhere | `session.rs` 7218 | Coldplate's rule. The device's `0x0F` also changes at an unsaved write, to the checksum in force before it (seen, octo-protocol.md line 58; `wire.md` 5.5) |
+| Coldplate takes a `0x0F` value as its own only when it is the checksum of its latest write; the checksum of an earlier write of its own counts as a change made elsewhere | `session.rs` 7218 | Coldplate's rule. The device's `0x0F` also changes at an unsaved write, to the checksum in force before it (seen, octo-protocol.md line 58; [wire.md](wire.md) 5.5) |
 | A temperature reading includes the sensor's offset: 30.00 °C + 15.00 gives 45.00 against a 40.00 limit | `octo/alarm.rs` 336 | assumed by Coldplate |
 | The flow reading scales with pulses per litre: 2065 at 169 pulses would be 348 at 1000 (2065 × 169 / 1000, rounded down) | `octo/alarm.rs` 336 | assumed by Coldplate |
 | A fan at 0 % shows no "no speed" flag (`0x08` at fan base + 12) | `octo/alarm.rs` 336 | seen (octo-protocol.md, fan flags) |
@@ -330,7 +352,7 @@ Colours: `00FF00` → `01 FF FF FF`, `0000FF` → `03 FF FF FF`, `FFFFFF` →
 ## Open points
 
 - Whether the settings-field tests use the values recorded or only the recorded positions. The protocol notes name other values: for example, sensor 2's limit was seen at 62.5 °C (`0x186A`), but the test uses 45.00 (`11 94`). The recordings are not in the repository.
-- The status bytes listed as unexplained above: `0x01`, `0x09`..`0x0C`, `0x11`..`0x13`, `0x20`, `0x31`..`0x3C`, `0x65`..`0x74`, `0x135`, `0x139`, `0x13D`..`0x146`. A simulator must send something there. Later measurements link `0x31` to sensor 1 and `0x74` to the unit of software sensor 16 (`wire.md` 5). `0x21`..`0x30` fit fan currents in 0.5 mA (`wire.md` 5.4).
+- The status bytes listed as unexplained above: `0x01`, `0x09`..`0x0C`, `0x11`..`0x13`, `0x20`, `0x31`..`0x3C`, `0x65`..`0x74`, `0x135`, `0x139`, `0x13D`..`0x146`. A simulator must send something there. Bench measurements link `0x31` to sensor 1 ([wire.md](wire.md) 5.4). They link `0x74` to the unit of software sensor 16 ([wire.md](wire.md) 5). The words at `0x21`..`0x30` fit fan currents in 0.5 mA ([wire.md](wire.md) 5.4).
 - Why fan 7 shows speed with 0 mA and 0 W.
 - The device-answer bytes 10..11 and whether the profile byte follows `0x65C` at once. The test's profile 2 may be made up.
 - The colour gradient default flags `0x0007`. The notes give only `0x08` and `0x10` for this effect.
@@ -349,15 +371,14 @@ Colours: `00FF00` → `01 FF FF FF`, `0000FF` → `03 FF FF FF`, `FFFFFF` →
 
 ## Checked
 
-Checked by the completeness critic on 2026-12-09.
+This page was checked against its sources on 2026-12-09.
 
-- "The settings checksum at status `0x0F` changes only after a save" did
-  not match its test or the protocol notes. The test at `session.rs` 7218
+- The settings checksum at status `0x0F` does not change only after a
+  save. The test at `session.rs` 7218
   (`settings_with_the_checksum_of_an_older_write_of_coldplates_are_not_taken_for_its_own`)
   checks which checksum Coldplate counts as its own. Octo-protocol.md line
-  58 saw `0x0F` change at unsaved writes too. Fixed.
-- "To within 0.01 %" for fan power: all 13 values are the floor exactly.
-  Fixed.
-- Every whole vector with a checksum was recomputed: all pass.
-  `led-factory-colour-sequence` equals record 2 of the fixture byte for
+  58 saw `0x0F` change at unsaved writes too.
+- Fan power: all 13 values are the floor exactly, not just within 0.01 %.
+- Every whole vector with a checksum passes when recomputed.
+- `led-factory-colour-sequence` equals record 2 of the fixture byte for
   byte, and record 8 apart from byte +0.

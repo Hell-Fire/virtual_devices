@@ -1,12 +1,30 @@
 # Fidelity
 
-Each behaviour the virtual OCTO reproduces, with its evidence and where the
-specs give it. Marks as in `docs/spec/behaviour.md`: **seen**, **measured**,
-**reported**, **decoded**, **assumed**, **open**. Codes B, P, A, F, D, S, X,
-R and W are the sources named there: R the bench runs on the real OCTO of
-12 Dec 2026, by test; W the paired Windows guest runs and the simulator-only tests. "Run" means the end-to-end runs in a Fedora
-guest on 2026-12-09 (kernel 7.3.8, `coldplatectl` 0.5.0); their transcripts
-stay in `local/e2e/`.
+This page lists each behaviour the virtual OCTO reproduces, with its evidence and where the specs give it.
+It is for anyone who needs to know how far a result on the simulator holds for a real OCTO.
+
+## Contents
+
+- [Marks and sources](#marks-and-sources)
+- [USB identity and descriptors](#usb-identity-and-descriptors-descriptorspy)
+- [Reports and their pipes](#reports-and-their-pipes-reportspy-devicepy)
+- [Settings in force, save and power](#settings-in-force-save-and-power-memorypy)
+- [Control](#control-firmwarepy)
+- [Fans, pump and water](#fans-pump-and-water-plantpy)
+- [Transports](#transports)
+- [Faults](#faults-simulator-only)
+- [Assumptions still in use](#assumptions-still-in-use)
+- [Not simulated](#not-simulated)
+
+## Marks and sources
+
+The marks are those of [the behaviour spec](spec/behaviour.md): **seen**, **measured**, **reported**, **decoded**, **assumed**, **open**.
+The codes B, P, A, F, D, S, X, R and W are the sources named there.
+R stands for the bench runs on the real OCTO of 12 Dec 2026, by test.
+W stands for the paired Windows guest runs and the simulator-only tests.
+
+"Run" means the end-to-end runs in a Fedora guest on 2026-12-09, with kernel 7.3.8 and `coldplatectl` 0.5.0.
+Their transcripts are not published.
 
 ## USB identity and descriptors (`descriptors.py`)
 
@@ -17,16 +35,16 @@ stay in `local/e2e/`.
 | Strings 0–5 as dumped; the serial string is `10000-00001` | seen; serial made up | wire.md 1.4; descriptors README |
 | Strings answer whatever the language ID; string `0xEE` (`MSFT100`, vendor code 7) | seen at the IDs read; other IDs assumed (one language) | descriptors README; wire.md 1.4 |
 | Missing string indexes stall | assumed | USB 2.0 |
-| BOS of 33 bytes with the MS OS 2.0 platform capability only, as read | seen | `descriptors/bos.bin`; wire.md 1.5. The fixture README also names a USB 2.0 extension, which is not in the bytes nor in the real `lsusb -v` |
+| BOS of 33 bytes with the MS OS 2.0 platform capability only, as read | seen | `descriptors/bos.bin`; wire.md 1.5. No USB 2.0 extension, as in the real `lsusb -v` |
 | MS OS 2.0 set (178 bytes, WinUSB on interface 0) on vendor request 7, index 7 | seen | `descriptors/msos20.bin`; wire.md 1.5 |
 | MS OS 1.0 index 4 and 5 answer zeros (40 and 146 bytes), cut to wLength; `C0` and `C1` both taken | seen (`C1` for index 5 only) | descriptors README |
 | Other vendor requests stall | assumed | hosts.md 5.4 |
 | Device qualifier and other-speed configuration stall | seen | descriptors README |
 | Debug, interface, endpoint and IAD descriptor requests stall; so do other configuration and BOS indexes | assumed | USB 2.0 |
 | GET_STATUS device `00 00`; GET_CONFIGURATION answers the value | seen | `status-device.bin`, `configuration.bin` |
-| GET_STATUS interface `00 00`; endpoint `01 00` while halted | assumed | design.md "Choices" |
+| GET_STATUS interface `00 00`; endpoint `01 00` while halted | assumed | [design.md "Choices"](design.md#choices-on-open-points) |
 | SET_CONFIGURATION 0 or 1, SET_INTERFACE alt 0, CLEAR/SET_FEATURE endpoint halt; requests to interfaces and endpoints stall in configuration 0 | assumed | USB 2.0; wire.md 1.3 |
-| SET_IDLE and SET_PROTOCOL acknowledged; GET_IDLE and GET_PROTOCOL answer the stored value | assumed | wire.md 3; design.md "Choices" |
+| SET_IDLE and SET_PROTOCOL acknowledged; GET_IDLE and GET_PROTOCOL answer the stored value | assumed | wire.md 3; [design.md "Choices"](design.md#choices-on-open-points) |
 | SET_ADDRESS acknowledged | assumed | hosts.md 2: it never reaches the device |
 | Remote wakeup and test mode stall | assumed | bmAttributes has no remote-wakeup bit, wire.md 1.3 |
 
@@ -36,7 +54,7 @@ stay in `local/e2e/`.
 |---|---|---|
 | Status `0x01`, 327 bytes on interrupt IN `0x83`, five pieces of 64 and one of 7 | seen | wire.md 3; usbredir.md run 2 |
 | Status every 1010 ms | measured mean 1009.988 ms over 299 intervals | R:a12, W |
-| First report one period after power-on | assumed | open-questions a12; design.md "Choices" |
+| First report one period after power-on | assumed | open-questions a12; [design.md "Choices"](design.md#choices-on-open-points) |
 | A waiting report no host has started is replaced by the newest; a started one finishes first | assumed | open-questions a13 |
 | GET_REPORT input 1 answers a freshly built status | assumed | open-questions a8; wire.md 3 |
 | GET_REPORT answers `min(wLength, length)` bytes | assumed; the Windows software asks names with wLength 1631 and takes 1013 bytes (W) | open-questions a9; wire.md 3 |
@@ -69,10 +87,10 @@ stay in `local/e2e/`.
 | Query bytes 10–11 are `00 00` | seen; byte 9 position assumed | wire.md 9.4 |
 | Serial halves 5 digits each, at most 65535 | decoded | wire.md 1.4, 10; hosts.md "Contradictions" |
 | A software sensor or override shows from the next status report | seen | P:399; wire.md 9.1 |
-| A request between ticks acts at the last tick's time; a software sensor packet is the exception and counts its 15 s from its arrival | assumed; the 15 s seen | design.md "Clock"; behaviour.md "Software sensors" |
+| A request between ticks acts at the last tick's time; a software sensor packet is the exception and counts its 15 s from its arrival | assumed; the 15 s seen | [design.md "Clock"](design.md#clock); behaviour.md "Software sensors" |
 | USB reset or SET_CONFIGURATION keeps settings, overrides and software sensors; clears the interrupt buffer and bulk answers | assumed; a USB replug kept unsaved settings, no restart (seen, R:b6) | open-questions b21 |
 | Normal USB control delay 4 ms plus 2 ms per 64-byte reply chunk. Settings 55 ms, names 35 ms, save 5 ms. `--unpaced` skips them. Faults can replace or add delay | fitted to measured timings, short-gap failure opt-in | W, R:b1, R:b6 |
-| A latency fault delays a whole status report, every piece by the same time; pieces never overtake | simulator choice | design.md "Faults" |
+| A latency fault delays a whole status report, every piece by the same time; pieces never overtake | simulator choice | [design.md "device.py"](design.md#devicepy) |
 | Endpoints answer whatever the configuration value | assumed | none |
 
 ## Settings in force, save and power (`memory.py`)
@@ -151,7 +169,7 @@ stay in `local/e2e/`.
 | Generic speed signal 2 s after a start, held 3 s after a stop | assumed (demo) | D:856-910 |
 | Optional `spare` fan on output 8 stayed stopped at 5% and 8%, started at 10%, reached 1394 rpm at full output and drew about 81 mA there | measured on one fan | R:d10 |
 | Boost from rest at 25% and 40% gave four full-power reports. RPM first rose in the third. Cutting output gave two or three further speed readings | measured on one fan | R:d10 |
-| The spare model interpolates RPM and current. It estimates acceleration, readout lag, start current, 4 s boost and 2–3 s speed hold | assumed fit, no electrical waveform | R:d10, bench/README.md |
+| The spare model interpolates RPM and current. It estimates acceleration, readout lag, start current, 4 s boost and 2–3 s speed hold | assumed fit, no electrical waveform | R:d10, [bench replay](../bench/README.md#offline-replay) |
 | Sensor, controller and output fields sometimes reflected different updates within the same report. The simulator samples on a single 25 ms tick | measured timing difference | R:b16 |
 | Empty header: 0 rpm, supply voltage above 0 % | seen and measured | B:433-434; X fan 8; R:b1, R:b13, R:b14 |
 | Voltage = supply (12.16 V) above 0 %, 0 V at 0 % | decoded | behaviour.md "Output to speed" (X) |
@@ -184,19 +202,19 @@ stay in `local/e2e/`.
 | USB/IP: unlink answers ECONNRESET for a waiting URB, 0 after completion | decoded | existing-fake.md |
 | USB/IP: URBs on one IN or bulk endpoint complete in order; a bulk IN answer waits for the bulk OUT that asked for it | assumed | USB 2.0 pipes |
 | One host at a time: while a usbredir guest or a USB/IP importer has the device, the other transport lists nothing, refuses an import (ST_DEV_BUSY) or waits to plug in | assumed | a real OCTO is on one bus |
-| No zero-length packet after a multiple of 64 bytes | assumed | design.md "Choices" |
+| No zero-length packet after a multiple of 64 bytes | assumed | [design.md "Choices"](design.md#choices-on-open-points) |
 | Linux enumerates, binds `aquacomputer_d5next` and `hid-generic`, reads hwmon values equal to the simulator's state | run | hosts.md 3. Run: `sensors`, `coldplatectl probe` match the real probe but for live values |
 
 ## Faults (simulator only)
 
-The faults stand in for host-side troubles; none claims device behaviour
-except where marked. A fault's `value` and `count` are checked when it is
-set: a value that is not a number, not finite or out of range is refused.
+The faults stand in for host-side troubles. None claims device behaviour
+except where marked. A fault's `value` and `count` are checked when it is set.
+A value that is not a number, not finite or out of range is refused.
 
 | Fault | Mark | Source |
 |---|---|---|
-| `garbage`, `slow`, `checksum`, `stall`, `hang`, `disconnect`, `firmware`, `silent`, `reject` | kept from the old fake | existing-fake.md "Faults" |
-| `short`, `long`, `serial`, `stale`, `halt`, `latency` | added for host tests | existing-fake.md "Faults to add" |
+| `garbage`, `slow`, `checksum`, `stall`, `hang`, `disconnect`, `firmware`, `silent`, `reject` | also in Coldplate's earlier fake OCTO | existing-fake.md "Faults" |
+| `short`, `long`, `serial`, `stale`, `halt`, `latency` | for host tests, not in the earlier fake | existing-fake.md "Faults to add" |
 | `old-settings` | seen twice | B:200-207 |
 | `factory-names` | seen | P:333-334 |
 | `eproto`: feature 3 and 8 fail after a bulk packet | reported | open-aqua, P:432-441; open-questions a11 |

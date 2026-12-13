@@ -1,11 +1,41 @@
 # usbredir: the device side
 
-This file says how virtual_OCTO acts as the usb-host side of QEMU's usbredir
-protocol. QEMU's `usb-redir` device is the usb-guest side. The simulator
-needs no root: it is a plain TCP (or Unix socket) peer of QEMU. Nothing here
-touches this computer's USB.
+This page says how virtual_OCTO acts as the usb-host side of QEMU's usbredir
+protocol. It is for anyone who works on the simulator's usbredir transport
+or connects it to a QEMU or libvirt guest.
+
+QEMU's `usb-redir` device is the usb-guest side. The simulator needs no
+root: it is a plain TCP (or Unix socket) peer of QEMU. Nothing here touches
+the host's USB. Which requests a guest sends, and what they need, is in
+[hosts.md](hosts.md).
+
+Contents:
+
+- [How well each fact is known](#how-well-each-fact-is-known)
+- [Sources](#sources)
+- [Test runs](#test-runs)
+- [Licence](#licence)
+- [Transport](#transport)
+- [Connection order](#connection-order)
+- [Header](#header)
+- [Packet types](#packet-types)
+- [Status codes](#status-codes)
+- [Capabilities](#capabilities)
+- [Packet layouts](#packet-layouts)
+- [Behaviour by packet](#behaviour-by-packet)
+- [Full-speed device on qemu-xhci](#full-speed-device-on-qemu-xhci)
+- [Observed enumeration by Linux 7.3.6 (run 2)](#observed-enumeration-by-linux-736-run-2)
+- [Byte-level handshake (64-bit ids)](#byte-level-handshake-64-bit-ids)
+- [QEMU command line](#qemu-command-line)
+- [libvirt XML](#libvirt-xml)
+- [Implementation notes for Python (stdlib only)](#implementation-notes-for-python-stdlib-only)
+- [Open points](#open-points)
+- [Contradictions and errata](#contradictions-and-errata)
 
 ## How well each fact is known
+
+The marks are those of [behaviour.md](behaviour.md#evidence-and-sources).
+On this page they mean:
 
 | Mark | Meaning |
 |---|---|
@@ -86,10 +116,11 @@ not legal advice.)
 ## Connection order
 
 1. Both sides send `hello` as soon as the connection is up. Neither waits for
-   the other. (reported: proto.md lines 254-256; decoded: redirect.c
-   `usbredir_create_parser` lines 1286-1288 sends on chardev open; host.c
-   lines 760-761 and 780 send at open; seen: run 2, our hello went out first,
-   QEMU's came 25 ms later)
+   the other. Sources:
+   - reported: proto.md lines 254-256;
+   - decoded: redirect.c `usbredir_create_parser` lines 1286-1288 sends on
+     chardev open; host.c lines 760-761 and 780 send at open;
+   - seen: run 2, our hello went out first, QEMU's came 25 ms later.
 2. The `hello` header always uses a 32-bit id (12-byte header), because caps
    are not known yet. (reported: proto.md lines 262-263; decoded: parser.c
    lines 314-318 use 32-bit ids until peer caps are in)
@@ -216,9 +247,19 @@ skip `length` bytes, as parser.c does. (assumed)
 value is an error. (reported: proto.md lines 232-234)
 
 How usbredirhost turns libusb results into these (decoded: host.c lines
-295-325): completed → 0, error → 3, timed out → 5, cancelled → 1, stall → 4,
-no device → 3 and a `device_disconnect`, overflow → 6, invalid parameter → 2,
-anything else → 3.
+295-325):
+
+| libusb result | Status |
+|---|---|
+| completed | 0 |
+| error | 3 |
+| timed out | 5 |
+| cancelled | 1 |
+| stall | 4 |
+| no device | 3, and a `device_disconnect` |
+| overflow | 6 |
+| invalid parameter | 2 |
+| anything else | 3 |
 
 ## Capabilities
 
@@ -331,10 +372,12 @@ lines 53-64)
 How usbredirhost fills it (decoded: host.c lines 327-344, 444-487):
 
 - Index 0 and 16 (endpoint 0): type 0. Others start as 255.
-- For each endpoint of each interface's current alt setting: type =
-  `bmAttributes & 3`, interval = `bInterval`, interface = `bInterfaceNumber`,
-  max_packet_size = `wMaxPacketSize & 0x7ff` (times 2 or 3 for high-speed
-  iso only).
+- For each endpoint of each interface's current alt setting:
+  - type = `bmAttributes & 3`;
+  - interval = `bInterval`;
+  - interface = `bInterfaceNumber`;
+  - max_packet_size = `wMaxPacketSize & 0x7ff`, times 2 or 3 for
+    high-speed iso only.
 - Endpoint 0 gets max_packet_size 0. It has no endpoint descriptor.
 
 virtual_OCTO values (fixtures `lsusb-v.txt`):
@@ -520,11 +563,15 @@ decoded: parser.c lines 686-702, 948-960)
 | 25-27, 104 (buffered bulk) | QEMU enables bulk receiving only for serial adapters in its quirk lists; 0c70:f011 is not there (decoded: redirect.c lines 1544-1593, quirks.c lines 38-54; grep of the id lists found no 0c70) |
 
 Reply to any of them anyway, so a confused guest does not hang (assumed):
-start/stop iso → `iso_stream_status` status 4; alloc/free streams →
-`bulk_streams_status` status 2 (QEMU then rejects the device, decoded:
-redirect.c lines 1951-1968); start/stop bulk receiving →
-`bulk_receiving_status` status 4. This is what usbredirhost sends when the
-endpoint type does not match (decoded: host.c lines 1215-1219, 1302-1303).
+
+| Request | Reply |
+|---|---|
+| start/stop iso | `iso_stream_status` status 4 |
+| alloc/free streams | `bulk_streams_status` status 2. QEMU then rejects the device (decoded: redirect.c lines 1951-1968) |
+| start/stop bulk receiving | `bulk_receiving_status` status 4 |
+
+This is what usbredirhost sends when the endpoint type does not match
+(decoded: host.c lines 1215-1219, 1302-1303).
 
 ## Behaviour by packet
 
@@ -566,7 +613,7 @@ reset:
 - Interrupt receiving on 0x83 and requests to interface 1 work.
 
 virtual_OCTO does the same, minus the real reset. It keeps the
-configuration and alt settings, and clears halts, the HID idle rate and
+configuration and alt settings. It clears halts, the HID idle rate and
 protocol, the interrupt buffer and pending bulk answers (assumed for the
 device's own state). QEMU keeps the address itself (see below).
 
@@ -581,10 +628,15 @@ device's own state). QEMU keeps the address itself (see below).
 | GET_INTERFACE | Sends `get_alt_setting` (10) | lines 1124-1126 |
 | Any other control request | Sends `control_packet` (100) | lines 1129-1150 |
 
-Everything else reaches us as a control packet: GET_DESCRIPTOR (device,
-configuration, string, BOS, device qualifier, HID report), GET_STATUS,
-CLEAR_FEATURE, HID class requests (GET_REPORT, SET_REPORT, SET_IDLE), vendor
-requests. (decoded; seen: run 2 for GET_DESCRIPTOR and SET_IDLE)
+Everything else reaches us as a control packet (decoded; seen: run 2 for
+GET_DESCRIPTOR and SET_IDLE):
+
+- GET_DESCRIPTOR: device, configuration, string, BOS, device qualifier,
+  HID report;
+- GET_STATUS;
+- CLEAR_FEATURE;
+- HID class requests: GET_REPORT, SET_REPORT, SET_IDLE;
+- vendor requests.
 
 QEMU limits a control transfer's data stage to 4096 bytes. A larger wLength
 is stalled by QEMU before it reaches us. (decoded: core.c lines 143-150;
@@ -646,9 +698,9 @@ Our side (usbredirhost: decoded: host.c lines 1857-1867, 1204-1304,
   QEMU ignores this id. (decoded: redirect.c lines 2109-2147)
 - `status` 0, `endpoint` 0x83, `length` = fragment size, then the data.
 - Fragments go out in order. When the `latency` fault delays a report,
-  every fragment of it waits the same time, and later fragments wait behind
-  it (decoded from step 4 of QEMU's flow: a fragment out of order would
-  split a guest transfer).
+  every fragment of it waits the same time. Later fragments wait behind it.
+  (decoded from step 4 of QEMU's flow: a fragment out of order would split
+  a guest transfer)
 - Send at the rate the device produces reports. The interval (5 ms) is the
   polling rate, not the report rate. The report rate belongs to the device
   model. (assumed)
@@ -670,11 +722,12 @@ token. (decoded: redirect.c lines 1943-1948, 841-856)
 
 usbredirhost handles a stall on a buffered interrupt stream itself: it
 cancels the stream, runs `libusb_clear_halt` and starts it again. It sends
-`interrupt_receiving_status` stall only when the clear fails. (decoded:
-host.c lines 1316-1337, 1621-1623) virtual_OCTO's `halt` fault on status
-does not follow that: it sends status 4 and keeps 0x83 halted until the
-guest's CLEAR_FEATURE, as QEMU usb-host passthrough of a real stall would
-show it. No halt of 0x83 was ever seen on the device. (simulator choice)
+`interrupt_receiving_status` stall only when the clear fails (decoded:
+host.c lines 1316-1337, 1621-1623).
+
+virtual_OCTO's `halt` fault on status does not follow that. It sends
+status 4 and keeps 0x83 halted until the guest's CLEAR_FEATURE. That is
+how QEMU usb-host passthrough of a real stall would show it. No halt of 0x83 was ever seen on the device. (simulator choice)
 
 QEMU buffer limit: QEMU aims to hold 1000 fragments per endpoint. Above 2000
 it drops fragments until it is back to 1000. (decoded: redirect.c lines
@@ -708,8 +761,9 @@ Bulk IN:
   stays pending until data comes, it is cancelled, or a reset. (decoded:
   host.c line 36 `BULK_TIMEOUT 0`)
 - Pipelining: QEMU may join several queued guest IN transfers into one
-  request, so the asked length can be a multiple of 64 bigger than one guest
-  transfer. (decoded: redirect.c lines 1000-1005, 1759-1772, 2074-2078)
+  request. So the asked length can be a multiple of 64 bigger than one
+  guest transfer (decoded: redirect.c lines 1000-1005, 1759-1772,
+  2074-2078).
   Model USB packet rules: a transfer ends at a short packet (< 64 bytes) or
   when the asked length is filled. A reply that is an exact multiple of 64
   and shorter than asked needs the device's ZLP behaviour. (assumed: libusb
@@ -717,9 +771,9 @@ Bulk IN:
 - Several bulk IN requests may be pending at once. Answer them in order.
   (assumed: USB serves an endpoint's transfers in order)
 - The answer to `C8 64` comes from the bulk OUT that carried it. Its bulk IN
-  reply goes out after that OUT's reply, also when the OUT is late; a
-  device cannot answer before it has taken the request, and usbredirhost
-  sends completions in the order libusb gives them. (assumed)
+  reply goes out after that OUT's reply, also when the OUT is late. A
+  device cannot answer before it has taken the request. usbredirhost sends
+  completions in the order libusb gives them. (assumed)
 
 Errors (decoded: host.c lines 2284-2298): disconnected → status 3, length 0.
 Endpoint not bulk in `ep_info` → status 2, length 0.
@@ -824,7 +878,7 @@ from run 2. Rows 12-15 are built from the layouts above (decoded).
 
 1. Simulator → QEMU, `hello` (12-byte header, 68 bytes after it):
 
-```
+```text
 hdr  00 00 00 00  44 00 00 00  00 00 00 00
 0000 76 69 72 74 75 61 6c 5f 4f 43 54 4f 20 70 72 6f   "virtual_OCTO pro"
 0010 62 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00   "be", zero padded to 64
@@ -834,7 +888,7 @@ hdr  00 00 00 00  44 00 00 00  00 00 00 00
 
 2. QEMU → simulator, `hello`:
 
-```
+```text
 hdr  00 00 00 00  44 00 00 00  00 00 00 00
 0000 "qemu usb-redir guest 11.1.3", zero padded to 64
 0040 ff 00 00 00                                       caps 0x000000ff
@@ -845,7 +899,7 @@ redirect.c line 192). Both have bit 5, so all later headers are 16 bytes.
 
 3. Simulator → QEMU, `interface_info` (type 4, length 0x84 = 132):
 
-```
+```text
 hdr  04 00 00 00  84 00 00 00  00 00 00 00 00 00 00 00
 0000 02 00 00 00                                       interface_count 2
 0004 00 01 00 .. (30 zeros)                            interface[] 0, 1
@@ -856,7 +910,7 @@ hdr  04 00 00 00  84 00 00 00  00 00 00 00 00 00 00 00
 
 4. Simulator → QEMU, `ep_info` (type 5, length 0xa0 = 160):
 
-```
+```text
 hdr  05 00 00 00  a0 00 00 00  00 00 00 00 00 00 00 00
 0000 00 ff 02 ff ff ff ff ff ff ff ff ff ff ff ff ff   type[0..15]   ep0, 0x02 bulk
 0010 00 02 ff 03 ff ff ff ff ff ff ff ff ff ff ff ff   type[16..31]  ep0, 0x81 bulk, 0x83 int
@@ -870,7 +924,7 @@ hdr  05 00 00 00  a0 00 00 00  00 00 00 00 00 00 00 00
 
 5. Simulator → QEMU, `device_connect` (type 1, length 10):
 
-```
+```text
 hdr  01 00 00 00  0a 00 00 00  00 00 00 00 00 00 00 00
 0000 01 ef 02 01 70 0c 11 f0 00 01
      |  |  |  |  vid    pid   bcdDevice 0x0100
@@ -880,14 +934,14 @@ hdr  01 00 00 00  0a 00 00 00  00 00 00 00 00 00 00 00
 
 6. QEMU → simulator, `reset` (no reply):
 
-```
+```text
 hdr  03 00 00 00  00 00 00 00  00 00 00 00 00 00 00 00
 ```
 
 7. QEMU → simulator, `control_packet` GET_DESCRIPTOR device, 18 bytes, id
    0x02c90030:
 
-```
+```text
 hdr  64 00 00 00  0a 00 00 00  30 00 c9 02 00 00 00 00
 0000 80 06 80 00 00 01 00 00 12 00
      ep req rt st value index length
@@ -895,7 +949,7 @@ hdr  64 00 00 00  0a 00 00 00  30 00 c9 02 00 00 00 00
 
 8. Simulator → QEMU, the reply (length 10 + 18):
 
-```
+```text
 hdr  64 00 00 00  1c 00 00 00  30 00 c9 02 00 00 00 00
 0000 80 06 80 00 00 01 00 00 12 00
 000a 12 01 10 02 ef 02 01 40 70 0c 11 f0 00 01 01 02 03 01
@@ -907,7 +961,7 @@ hdr  64 00 00 00  1c 00 00 00  30 00 c9 02 00 00 00 00
 9. QEMU → simulator, `set_configuration` 1, id 0x02c90270; reply
    `configuration_status`:
 
-```
+```text
 hdr  06 00 00 00  01 00 00 00  70 02 c9 02 00 00 00 00
 0000 01
 hdr  08 00 00 00  02 00 00 00  70 02 c9 02 00 00 00 00
@@ -916,7 +970,7 @@ hdr  08 00 00 00  02 00 00 00  70 02 c9 02 00 00 00 00
 
 10. QEMU → simulator, `start_interrupt_receiving` 0x83; reply status:
 
-```
+```text
 hdr  0f 00 00 00  01 00 00 00  00 00 00 00 00 00 00 00
 0000 83
 hdr  11 00 00 00  02 00 00 00  00 00 00 00 00 00 00 00
@@ -925,7 +979,7 @@ hdr  11 00 00 00  02 00 00 00  00 00 00 00 00 00 00 00
 
 11. Simulator → QEMU, one 327-byte report as six `interrupt_packet`s:
 
-```
+```text
 hdr  67 00 00 00  44 00 00 00  00 00 00 00 00 00 00 00   id 0, length 4+64
 0000 83 00 40 00  <64 bytes: 01 ...>
 hdr  67 00 00 00  44 00 00 00  01 00 00 00 00 00 00 00   id 1
@@ -936,7 +990,7 @@ hdr  67 00 00 00  0b 00 00 00  05 00 00 00 00 00 00 00   id 5, length 4+7
 
 12. QEMU → simulator, bulk OUT of 11 bytes to 0x02, id X:
 
-```
+```text
 hdr  65 00 00 00  15 00 00 00  <X, 8 bytes>
 0000 02 00 0b 00 00 00 00 00 00 00  <11 data bytes>
      ep st len   stream_id   len_high
@@ -947,18 +1001,20 @@ hdr  65 00 00 00  15 00 00 00  <X, 8 bytes>
 
 13. QEMU → simulator, bulk IN of up to 64 bytes from 0x81, id Y:
 
-```
+```text
 hdr  65 00 00 00  0a 00 00 00  <Y>
 0000 81 00 40 00 00 00 00 00 00 00
 ```
 
-   Reply with N bytes (N ≤ 64 here): header `65 00 00 00`, length 10 + N
-   as u32, id Y; then `81 00`, N as u16, `00 00 00 00` (stream_id),
-   `00 00` (length_high), and the N data bytes.
+   Reply with N bytes (N ≤ 64 here):
+   - header `65 00 00 00`, length 10 + N as u32, id Y;
+   - then `81 00`, N as u16, `00 00 00 00` (stream_id), `00 00`
+     (length_high);
+   - then the N data bytes.
 
 14. QEMU → simulator, `cancel_data_packet` for id Y; reply if still pending:
 
-```
+```text
 hdr  15 00 00 00  00 00 00 00  <Y>
 hdr  65 00 00 00  0a 00 00 00  <Y>
 0000 81 01 00 00 00 00 00 00 00 00                     status 1 (cancelled), length 0
@@ -966,7 +1022,7 @@ hdr  65 00 00 00  0a 00 00 00  <Y>
 
 15. Unplug and replug (seen: run 4):
 
-```
+```text
 hdr  02 00 00 00  00 00 00 00  00 00 00 00 00 00 00 00   device_disconnect (us)
 hdr  18 00 00 00  00 00 00 00  00 00 00 00 00 00 00 00   device_disconnect_ack (QEMU)
 then interface_info, ep_info, device_connect as in 3-5
@@ -976,7 +1032,7 @@ then interface_info, ep_info, device_connect as in 3-5
 
 Simulator listens; QEMU connects and reconnects (measured: runs 2-4):
 
-```
+```sh
 qemu-system-x86_64 ... \
   -device qemu-xhci,id=xhci \
   -chardev socket,id=octo0,host=127.0.0.1,port=47011,reconnect-ms=1000 \
@@ -998,13 +1054,13 @@ qemu-system-x86_64 ... \
   run 3, disconnect at 9.66 s, new device at 14.88 s guest time, server
   back after about 4 s)
 - A Unix socket works the same way: `-chardev
-  socket,id=octo0,path=/run/user/1000/virtual_octo.sock,reconnect-ms=1000`.
+  socket,id=octo0,path=$XDG_RUNTIME_DIR/virtual_octo.sock,reconnect-ms=1000`.
   (decoded: char-socket.c; not tested)
 
 Other way round, QEMU listens and the simulator connects (decoded, not
 tested):
 
-```
+```sh
   -chardev socket,id=octo0,host=127.0.0.1,port=47011,server=on,wait=off \
   -device usb-redir,chardev=octo0,bus=xhci.0
 ```
@@ -1038,15 +1094,15 @@ Useful `usb-redir` properties (measured: `-device usb-redir,help` on QEMU
 
 - `mode='connect'`: QEMU is the client. `mode='bind'`: QEMU listens.
   (reported: libvirt docs, "TCP client/server")
-- `<reconnect>` on a chardev `<source>` is in the schema and in the QEMU
-  driver. `timeout` is in seconds; libvirt passes `reconnect-ms = timeout ×
-  1000` when QEMU has it. `timeout='0'` with `enabled='yes'` is refused.
+- The schema and the QEMU driver both have `<reconnect>` on a chardev
+  `<source>`. Its `timeout` is in seconds. libvirt passes `reconnect-ms =
+  timeout × 1000` when QEMU has it. `timeout='0'` with `enabled='yes'` is refused.
   (decoded: libvirt code `qemu_chardev.c` lines 288-296,
   `qemu_validate.c` lines 2169-2176, `domaincommon.rng` line 5363)
 - libvirt 12.6.0 turned the XML above into (measured: `virsh -c
   qemu:///session domxml-to-native qemu-argv`; `virt-xml-validate` passed):
 
-```
+```text
 -chardev socket,id=charredir0,host=127.0.0.1,port=47011,reconnect-ms=1000
 -device {"driver":"usb-redir","chardev":"charredir0","id":"redir0","bus":"usb.0","port":"1"}
 ```
@@ -1088,18 +1144,16 @@ All assumed unless marked.
 
 ## Open points
 
-- What the OCTO does on bulk endpoints 0x81 and 0x02. No capture.
+- What the OCTO does on bulk endpoints 0x81 and 0x02 beyond the known
+  packets ([wire.md](wire.md) 9). No capture.
 - Whether the OCTO sends a zero-length packet after an interrupt or bulk
   transfer that is an exact multiple of 64 bytes.
-- The OCTO's answers to GET_DESCRIPTOR device qualifier (a full-speed-only
-  device should stall), SET_IDLE, GET_STATUS and a USB reset.
-- The OCTO's BOS holds the Microsoft OS 2.0 platform capability (UUID
-  d8dd60df-4589-4cc7-9cd2-659d9e648a9f, vendor code 0x07, set length 0xb2 =
-  178 bytes; fixtures `lsusb-v.txt`). A Windows guest will ask for that
-  descriptor set with a vendor control request. Its bytes are not in the
-  fixtures. (decoded from the BOS bytes; the request format is reported by
-  Microsoft's MS OS 2.0 specification, not read here)
-- OVMF and Windows enumeration order over usbredir: not run.
+- The OCTO's answers to SET_IDLE and a USB reset. Its device qualifier
+  stall and device GET_STATUS are in [wire.md](wire.md) 1.
+- The MS OS 2.0 descriptor set that a Windows guest asks for is in
+  [wire.md](wire.md) 1.5.
+- OVMF enumeration order over usbredir: not run. Windows 11's order is in
+  [hosts.md](hosts.md) 5.2.
 - System libvirt with SELinux: whether `svirt_t` may connect to the
   simulator's TCP port or Unix socket. Not tested.
 - Whether QEMU or the guest cares that endpoint 0 has max_packet_size 64 or

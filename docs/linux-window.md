@@ -1,5 +1,10 @@
 # Coldplate window on the virtual OCTO
 
+This page shows how to drive the Coldplate window against the virtual OCTO and what that run checks.
+It is for Coldplate developers who test window edits without a real device.
+
+## Isolation
+
 The window runs on a private X display in a Bubblewrap sandbox. It has
 no host USB nodes, session bus, network or user files. A Unix socket
 carries its requests through SSH to the normal Coldplate service in a
@@ -9,7 +14,7 @@ rule. Never attach the simulator to the host.
 
 ## Run
 
-Use Linux with KVM. Install the [Linux guest prerequisites](../README.md#a-linux-guest)
+Use Linux with KVM. Install the [Linux guest requirements](linux-guest.md#requirements)
 and prepare its image once. The host also needs Bubblewrap, Xvfb,
 xdotool and ImageMagick with the X11 import command. Use the standard
 desktop fonts and a Coldplate build with its window and service together.
@@ -23,22 +28,22 @@ python3 -m vm.window ../Coldplate/target/debug
 ```
 
 The window uses the light theme. Use `--design dark` to check the other one.
-For the four direct comparisons, add
-`--windows ../Coldplate/internal_use/tests/customer_uses/fixtures/parity`.
-These private recordings are optional. A missing or changed recording
+The four direct comparisons need Coldplate's private parity recordings of the Windows software.
+They are optional. Where they exist, add
+`--windows DIR`, the folder that holds them. A missing or changed recording
 with that option stops the run before the guest starts. The command
 does not run Windows or download anything.
 
-The command prints a private folder in `local/vm/`. Keep the screenshots,
-log and USB capture there. Each run creates its own disk overlay,
+The command prints its own folder in `local/vm/`, which git ignores.
+Keep the screenshots, log and USB capture there. Each run creates its own disk overlay,
 display and sockets. On exit it drops the overlay.
 
 ## Coverage
 
-**Seen** in the virtual OCTO 1021 recordings. The starting reports come
+The expected changes are **seen** in the virtual OCTO 1021 recordings. The starting reports come
 from `fixtures/octo-1021/`. The four direct comparisons use Windows X.96.
 The remaining expected changes use the OCTO settings offsets in Coldplate’s
-`docs/devices/octo-protocol.md`. Restart and error behaviour here is
+[OCTO protocol notes](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/octo-protocol.md). Restart and error behaviour here is
 **modelled**. See [fidelity](fidelity.md).
 
 The runner opens Fans on output 8. It types an ASCII name, attaches the

@@ -1,19 +1,100 @@
 # The virtual OCTO under Windows
 
-Run on 12 December 2026: Windows 11 Enterprise evaluation, build 26300,
-in `vm/windows_guest.py`, with the Windows software version X.96. The
-virtual OCTO came over usbredir with QEMU's `pcap=`. The first four sections cover the
-simulator. The [paired runs](#physical-and-virtual-octo) compare it with
-the installed OCTO.
+This page shows how to give the virtual OCTO to a Windows guest, and what the Windows software did with it.
+It is for anyone who tests a host program against the simulator or compares the simulator with a physical OCTO.
+
+## Contents
+
+- [A Windows guest](#a-windows-guest)
+- [A Windows VM under libvirt](#a-windows-vm-under-libvirt)
+- [The recorded run](#the-recorded-run)
+- [Enumeration](#enumeration)
+- [The Windows software](#the-windows-software)
+- [Its writes](#its-writes)
+- [Faults](#faults)
+- [Physical and virtual OCTO](#physical-and-virtual-octo)
+- [Sound bars on the virtual OCTO](#sound-bars-on-the-virtual-octo)
+- [Independent sound inputs](#independent-sound-inputs)
+- [Screen lighting on the virtual OCTO](#screen-lighting-on-the-virtual-octo)
+
+## A Windows guest
+
+`vm/windows_guest.py` installs Windows 11 unattended and runs it as the user.
+It needs no root and no libvirt, and it gives the guest a software TPM and Secure Boot.
+Its files live in `local/win/`.
+They are Microsoft's evaluation ISO and, in `payload/`, these installers:
+
+- `OpenSSH-Win64.msi`
+- `dotnet10-desktop.exe`
+- `vc_redist.x64.exe`
+- the Windows software's installer
+
+Setup also installs `dotnet7-desktop.exe` and `dotnet8-desktop.exe` when supplied.
+The unattended setup files contain the guest password, so keep the directory private.
+Start the simulator with a usbredir port first ([Getting started](getting-started.md)).
+
+```sh
+python3 vm/windows_guest.py prepare --wait        # once, about 15 minutes
+python3 vm/windows_guest.py start
+python3 vm/windows_guest.py attach --port 4000 --pcap local/win/run.pcap
+python3 vm/windows_guest.py shot local/win/screen.png
+python3 vm/windows_guest.py click 103 391
+python3 vm/windows_guest.py ssh -- 'Get-PnpDevice -PresentOnly'
+python3 vm/windows_guest.py stop                  # unplugs the OCTO first
+```
+
+- `job` runs a script on the desktop.
+- `ssh` runs in a background session.
+- `detach` releases the connection.
+- The next `attach` uses the last port unless given a new one.
+- `snapshot` and `revert` keep the stopped guest's disk, TPM and UEFI state together.
+
+`vm/usbpcap.py` reads a capture.
+`summary` summarises it and `list` lists its transfers.
+`writes` extracts submitted reports and bulk writes with their completion status.
+
+## A Windows VM under libvirt
+
+Give the VM a USB 3 controller and a redirected device that connects to the usbredir port:
+
+```xml
+<controller type='usb' model='qemu-xhci'/>
+<redirdev bus='usb' type='tcp'>
+  <source mode='connect' host='127.0.0.1' service='4000'>
+    <reconnect enabled='yes' timeout='1'/>
+  </source>
+</redirdev>
+```
+
+Windows binds WinUSB to interface 0 from the device's MS OS 2.0 descriptors, and its HID driver to interface 1.
+With `<reconnect>`, QEMU tries the port every second.
+The simulator may then start before or after the VM, and may restart; the guest sees a new device each time.
+Without it, QEMU connects once.
+The VM then does not start while nothing listens.
+A restarted simulator stays unseen until the VM restarts.
+[libvirt XML](spec/usbredir.md#libvirt-xml) in the usbredir notes has the details.
+
+## The recorded run
+
+The run took place on 12 December 2026 in `vm/windows_guest.py`.
+The guest ran Windows 11 Enterprise evaluation, build 26300, with the Windows software version X.96.
+The virtual OCTO came over usbredir, recorded with QEMU's `pcap=`.
+The next four sections cover the simulator.
+The [paired runs](#physical-and-virtual-octo) compare it with a physical OCTO.
 
 ## Enumeration
 
-- Windows read, in this order: device descriptor (64, then 18 bytes),
-  configuration (255), BOS (255), the MS OS 2.0 set (vendor request 7,
-  index 7, 178 bytes), strings 3, 0 and 2, the device qualifier,
-  SET_CONFIGURATION 1, strings 2 and 5 (each 4 bytes first, then whole),
-  GET_STATUS, SET_IDLE 0 on interface 1, and the HID report descriptor
-  with wLength 124.
+Windows read, in this order:
+
+1. the device descriptor (64, then 18 bytes);
+2. the configuration (255) and the BOS (255);
+3. the MS OS 2.0 set (vendor request 7, index 7, 178 bytes);
+4. strings 3, 0 and 2, then the device qualifier;
+5. SET_CONFIGURATION 1;
+6. strings 2 and 5, each 4 bytes first, then whole;
+7. GET_STATUS, then SET_IDLE 0 on interface 1;
+8. the HID report descriptor with wLength 124.
+
 - It asked for no string `0xEE`: with an MS OS 2.0 set in the BOS,
   Windows skips the MS OS 1.0 request.
 - The device qualifier stalled, as on the real OCTO. Windows carried on.
@@ -22,8 +103,8 @@ the installed OCTO.
   `{99c4bbb0-e925-4397-afee-981cd0702166}`. Interface 1 got the HID class
   driver, as "HID-compliant vendor-defined device". The composite device's
   instance ID is the serial, `10000-00001`.
-- After a reboot of the guest the same sequence came again, with a short
-  first read of the BOS (5, then 33 bytes) during the boot.
+- After a reboot of the guest the same sequence came again.
+  During the boot the first read of the BOS was short: 5, then 33 bytes.
 
 QEMU logs every failed transfer, a stall too, as -121 and leaves the old
 buffer in its data.
@@ -42,14 +123,14 @@ buffer in its data.
 - Opening the window read settings and names once each. It asked for the
   names report (`0x08`, 1013 bytes) with wLength 1631.
 - The window showed the dump's values: water 33.4 °C, fans 1, 3 and 5,
-  the pump at about 880 rpm, sensors 2 to 4 and the flow as not
-  connected. Fan 1 showed "Use settings of Fan 3", as in the dump.
+  and the pump at about 880 rpm.
+  It showed sensors 2 to 4 and the flow as not connected. Fan 1 showed "Use settings of Fan 3", as in the dump.
 
 ## Its writes
 
-Fan 8 set from 0 to 37 % in the window gave one settings write and,
-3.85 s later, the save report `02 00 00 00 02 00 00 00 00 34 C6`. The
-write changed more than fan 8:
+Fan 8 set from 0 to 37 % in the window gave one settings write.
+The save report `02 00 00 00 02 00 00 00 00 34 C6` followed 3.85 s later.
+The write changed more than fan 8:
 
 | Offset | Before | After | What |
 |---|---|---|---|
@@ -70,10 +151,10 @@ write changed more than fan 8:
 
 ## Faults
 
-The capture contains 143 completed writes. Three succeeded, the settings
+The capture contains 143 completed writes. Three succeeded: the settings
 report, save and names report above. The other 140 failed during the
 stall test. All 143 submitted reports have valid checksums. A valid
-checksum does not tell us whether the device accepted the write.
+checksum does not show whether the device accepted the write.
 
 | Fault | What the Windows software did |
 |---|---|
@@ -96,8 +177,8 @@ write was attempted. The physical editor needed online activation.
 | Open Fans and rename Fan 8 to Air 8 | 31 | Read both reports and write the same 1013 name bytes |
 
 The **measured** physical and virtual results agree on setup packets,
-completion status, lengths and payloads after checking the serial against
-each device's status and masking the serial string. Some string requests
+completion status, lengths and payloads.
+The comparison first checks the serial against each device's status and masks the serial string. Some string requests
 came in a different order. The HID sequence agreed. Both stalled the
 device qualifier. Settings took about 55 ms and names about 35 ms to read.
 Both returned 1013 name bytes for a request of 1631.
@@ -171,8 +252,8 @@ calls kept every packet whole. In 1 h 48 min it held 444,721 screen
 packets of 364 bytes and one override packet. `wire.md` 9.5 gives the
 layout and timing.
 
-QEMU's capture kept the first 256 bytes of each packet, and logged no
-completion for 26 of them. `vm/usbpcap.py` pairs the other 444,695 with
+QEMU's capture kept the first 256 bytes of each packet.
+It logged no completion for 26 of them. `vm/usbpcap.py` pairs the other 444,695 with
 their payloads. It cannot export a whole screen packet from such a
 capture.
 

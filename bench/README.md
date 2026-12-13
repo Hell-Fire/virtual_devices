@@ -1,15 +1,45 @@
 # Bench: write tests on the real OCTO's output 8
 
-`octo_bench.py` uses hidraw feature and output reports. The bench layout
-has an unused output 8 and a pump on output 7. The tests leave output 7
-alone. Run against the simulator in a guest first.
+This folder holds the tools that check the simulator against a real OCTO with firmware 1021.
+It is for people who extend the simulator's evidence, and it needs care: one tool writes to real hardware.
 
-Python 3.11 or newer, standard library only. Results go to
-`local/bench/<UTC time>-<command>/`, which git ignores.
+## Contents
+
+- [What the bench writes](#what-the-bench-writes)
+- [Offline replay](#offline-replay)
+- [Commands](#commands)
+- [Tests](#tests)
+- [Guards](#guards)
+- [Aborts](#aborts)
+- [Restore](#restore)
+- [On the real OCTO](#on-the-real-octo)
+- [Against the virtual OCTO](#against-the-virtual-octo)
+
+## What the bench writes
+
+`bench/octo_bench.py` writes to a **real** OCTO through hidraw feature and output reports.
+`python3 -m bench.replay` opens no device.
+
+- It assumes the bench layout: output 8 unused, the pump on output 7.
+  **If your pump or anything else you depend on is on output 8, do not run it.**
+- It writes only output 8 and the few other fields each test names, and only within the [guards](#guards).
+- It never writes the pump output. Output 7 and every other channel must equal the baseline, or nothing is sent.
+- It takes a baseline before the first write. After each test, and on any abort or signal, it [restores](#restore) the baseline.
+- Control requests are at least 200 ms apart, except the timed reads of `b6`.
+
+The spacing comes from bench run b6 on 12 December 2026 (R:b6).
+Two settings writes went 56 ms apart, and the OCTO took both.
+During the second close pair of writes the real OCTO stopped answering feature requests.
+The Coldplate service was also reading. A USB replug restored access. The cause is open.
+
+Run against the simulator in a guest first ([Against the virtual OCTO](#against-the-virtual-octo)).
+[Safety](../docs/safety.md) gives the rules for the real device.
+Both tools need Python 3.11 or newer and the standard library only.
+`octo_bench.py` puts its results in `local/bench/<UTC time>-<command>/`, which git ignores.
 
 ## Offline replay
 
-From the project root with Python 3.11 or newer, run
+From the project root, run
 
 ```sh
 python3 -m bench.replay
@@ -47,9 +77,9 @@ These commands open no device. The default reads four recordings from
 Exit status 1 means a difference outside the reported allowances.
 On outputs 1–7 the controller and power sometimes differ by up to
 0.04 percentage points between temperature samples. Replay also lists
-their RPM differences and the voltage differences on output 8. On the
-empty header, output 8 RPM and current must match exactly. With the
-spare fitted, both are estimates and listed with the analogue readings.
+their RPM differences and the voltage differences on output 8.
+On the empty header, output 8 RPM and current must match exactly.
+With the spare fitted, both are estimates. Replay lists them with the analogue readings.
 `--strict` fails on any difference, including the timing cases above.
 `--json` creates a new file.
 
@@ -117,20 +147,19 @@ reads back and restores. Each gets
 `report.txt`, `report.json` and `status.jsonl` in its folder. A report's
 times come from the device's uptime, not from when the harness read it.
 
-A read-back that differs only in the test's own fields is an answer: the
-report says whether the device refused, changed or stored the value, and
+A read-back that differs only in the test's own fields is an answer.
+The report says whether the device refused, changed or stored the value, and
 the test goes on. A difference anywhere else stops the run.
 
-In R:b6 a read at 0 ms stalled once. During the second close pair of
-writes the real OCTO stopped answering feature requests. The service was
-also reading. A USB replug restored access. The cause is open.
-The harness no longer sends close pairs or reads immediately after a
+In R:b6 a read at 0 ms stalled once, and a close pair of writes wedged the
+device ([What the bench writes](#what-the-bench-writes)).
+The harness sends no close pairs and does not read immediately after a
 write or save. The simulator can reproduce the faults with `busy` and
 `wedge`.
 
 Left out:
 
-- `b3`, settings with a bad checksum or length: the owner must be there.
+- `b3`, settings with a bad checksum or length: it needs someone at the device.
   1632 bytes and structure 3 never run.
 - `b7` to `b11`, `b15`, `b16` and the strip scale: they need bulk packets,
   so the service stopped.
@@ -170,10 +199,10 @@ Before the first write, `run` and `baseline` check:
   flash. A restore save stores the settings in force and the names.
 - no output's follow chain reaches output 8;
 - every Coldplate `engine.toml` found says `restart = "nothing"` in
-  `[service]`. It looks where Coldplate does: `COLDPLATE_FOLDER`, the
+  `[service]`. It looks where Coldplate does, for the current user and
+  for each running `coldplated`. The places are `COLDPLATE_FOLDER`, the
   folder in `folder.toml`, the documents folder of `user-dirs.dirs`,
-  `~/Documents/Coldplate` and `~/.config/coldplate`, for this user and for
-  each running `coldplated`. With no file found, a running `coldplated` or
+  `~/Documents/Coldplate` and `~/.config/coldplate`. With no file found, a running `coldplated` or
   another holder of the node stops it.
 
 A new baseline is compared with the previous one of the same device. If
@@ -186,8 +215,8 @@ During each watch the test stops, restores and ends the run when:
 
 - the pump's power leaves its baseline band and its own curve;
 - the pump's speed leaves its band for 2 reports while sensor 1 is near
-  its baseline, or falls below 0.7 times its lowest baseline speed
-  otherwise, scaled by the pump's curve;
+  its baseline. Otherwise, it falls below 0.7 times its lowest baseline
+  speed, scaled by the pump's curve;
 - the pump's flags or any other channel's override echo change;
 - outputs 1 to 6 change their power, or outputs 1 to 7 their controller
   output, while sensor 1 holds still. Output 7 counts only in preset or
@@ -202,9 +231,9 @@ During each watch the test stops, restores and ends the run when:
 The restore runs after each test, at the end, on an abort, on Ctrl-C, on
 SIGTERM, SIGHUP and SIGQUIT. A second signal waits for it.
 
-Before each write, `touched.json` records the active test, the settings
-bytes it has tried to change, the alarm bits and whether it wrote the
-name slot. A completed restore retires those entries before the next test.
+Before each write, `touched.json` records the active test and the settings
+bytes it has tried to change. It also records the alarm bits and whether it
+wrote the name slot. A completed restore retires those entries before the next test.
 Older run records are narrowed to the fields of unfinished tests.
 
 1. It reads settings and names. It copies the recorded test bytes from
@@ -213,8 +242,8 @@ Older run records are narrowed to the fields of unfinished tests.
 2. It reads again just before each write, and writes only if nothing
    changed. It reads each back.
 3. If bytes outside the test bytes differ from the baseline, something else
-   changed them. It lists them and saves nothing: the save is the owner's
-   call.
+   changed them. It lists them and saves nothing: the save is left to the
+   person at the device.
 4. It sends the known save after restoring a test. A run that attempted
    no write saves nothing. A pending name write still needs a save even
    if the names already match. A newer status report must show the
@@ -239,15 +268,15 @@ without a pending journal.
 
 ## On the real OCTO
 
-- Get the owner's approval before writing. Confirm output 8 is unused
-  and nothing follows it. Do not stop the owner's service. If the
+- Get the device owner's approval before writing. Confirm output 8 is unused
+  and nothing follows it. Do not stop a running Coldplate service. If the
   service holds the node or the pump depends on it, use the guest.
   Keep other writers, including hwmon, off the device during the run.
 - The signal output pulses on an alarm. Run `b17`, `b17-flow` and `b18`
   only while nothing is connected to it. Expect desktop notifications.
-- Results and the baseline hold the device's serial number. For Coldplate
-  work use `--out ../Coldplate/internal_use/tests/octo-bench` before the
-  command. Keep the same directory for recovery.
+- Results and the baseline hold the device's serial number. Keep them out
+  of public repositories. Give `--out DIR` before the command to keep them
+  in a folder git ignores. Keep the same directory for recovery.
 - `--baseline DIR run TEST` records the pump's band afresh before the first
   write.
 

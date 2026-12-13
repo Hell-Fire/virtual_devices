@@ -1,8 +1,10 @@
 # Descriptors read from the real OCTO
 
-Read on 9 December 2026 from an OCTO with firmware 1021, through usbfs, with
-standard read-only control requests on endpoint 0, while the device was in
-use. **seen**.
+This folder holds the endpoint 0 answers the simulator serves, as read from a real OCTO.
+The table lists each file with the request that read it.
+
+They were read on 9 December 2026 from an OCTO with firmware 1021, through usbfs.
+The reads used standard read-only control requests on endpoint 0 while the device was in use (**seen**).
 
 | File | Request (bmRequestType bRequest wValue wIndex wLength) | Answer |
 |---|---|---|
@@ -21,6 +23,7 @@ use. **seen**.
 Stalled (EPIPE): the device qualifier (`80 06 0600 0000 000A`) and the
 other-speed configuration (`80 06 0700 0000 00FF`).
 
-Not read, as the interfaces were held by the kernel and the service:
-interface and endpoint status, GET_INTERFACE, the report descriptor by
-interface request. The report descriptor is `../hid-report-descriptor-hidraw5.bin`.
+Not read, as the kernel and the Coldplate service held the interfaces:
+interface and endpoint status, GET_INTERFACE, and the report descriptor by
+interface request. The report descriptor is in
+[`../hid-report-descriptor-hidraw5.bin`](../hid-report-descriptor-hidraw5.bin).

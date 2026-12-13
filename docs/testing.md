@@ -1,0 +1,26 @@
+# Testing
+
+This page shows how to run the tests and check the simulator against recordings of the real OCTO.
+
+## Unit and integration tests
+
+```sh
+python3 -m unittest
+```
+
+The device runs on an injectable clock, so tests step time instead of sleeping.
+`tests/test_integration.py` runs a whole host session through each transport.
+
+## Offline replay
+
+```sh
+python3 -m bench.replay
+```
+
+It checks 734 recorded observations offline and opens no device.
+[Bench replay](../bench/README.md#offline-replay) lists the recordings and also compares Windows captures.
+See [the paired Windows runs](windows-guest.md#physical-and-virtual-octo) for the scope of the comparison.
+
+## Large and private files
+
+Large or private files, such as VM images and transcripts, go in `local/`, which git ignores.

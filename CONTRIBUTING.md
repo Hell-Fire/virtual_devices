@@ -1,0 +1,43 @@
+# Contributing
+
+This page says how to send a change to virtual_OCTO.
+
+Read [Safety](docs/safety.md) first. Its rules hold for every change and every test run.
+
+## Code
+
+Python 3.11 or newer, standard library only.
+[Design](docs/design.md) says where each part lives.
+Run the tests before you send a change ([Testing](docs/testing.md)):
+
+```sh
+python3 -m unittest
+```
+
+## Evidence
+
+Every behaviour carries its source, marked **seen**, **measured**, **reported**, **decoded**, **assumed** or **open**.
+The marks follow Coldplate's protocol notes. [OCTO behaviour](docs/spec/behaviour.md#evidence-and-sources) says what each one means.
+[Fidelity](docs/fidelity.md) lists each behaviour with its mark.
+
+What was never measured on the real device is modelled, and says so.
+A test that holds bytes says where they were recorded.
+
+## Words and data
+
+- Never name the manufacturer's Windows software. Say "the Windows software".
+- No real serial numbers or personal details in tracked files. The virtual OCTO's serial is `10000-00001`.
+- Large or private files, such as VM images and captures, go in `local/`, which git ignores.
+
+## Commits
+
+A commit title names the area, then what holds now:
+
+```text
+usbredir: answers the hello
+```
+
+## Device data
+
+Recordings and reports from other Aqua Computer devices go to Coldplate.
+Open an issue in [Coldplate's issues](https://github.com/sknowledge1/Coldplate/issues).

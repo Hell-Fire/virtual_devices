@@ -1,10 +1,33 @@
 # The existing fake OCTO: an audit
 
-Coldplate's test kit has a fake OCTO served over USB/IP. This page says what
-it does, where it matches the documented device, where it does not, and what
-the new simulator should keep, rewrite or add.
+Coldplate's own test kit has an older, simpler fake OCTO, `fake_octo.py`,
+served over USB/IP. That test kit is not published. virtual_OCTO replaces
+the fake. This page audits the fake, to explain where virtual_OCTO comes
+from and why it differs.
+
+It is for anyone who moves Coldplate's old test harness to the simulator,
+or who wonders why the simulator departs from the old fake. It says what
+the fake does and where it matches the documented device. It also says
+where it does not, and what virtual_OCTO keeps, rewrites or adds. Line
+numbers refer to the fake as audited.
+
+Contents:
+
+- [Sources and marks](#sources-and-marks)
+- [Architecture](#architecture)
+- [What it gets right](#what-it-gets-right)
+- [Where it differs from the device](#where-it-differs-from-the-device)
+- [USB/IP implementation](#usbip-implementation)
+- [Faults and control API](#faults-and-control-api)
+- [How the Coldplate harness uses it](#how-the-coldplate-harness-uses-it)
+- [Bugs in the fake itself](#bugs-in-the-fake-itself)
+- [Open points](#open-points)
+- [Keep, rewrite, add](#keep-rewrite-add)
+- [Checked](#checked)
 
 ## Sources and marks
+
+FAKE, CHECK, LIB, F01, F02 and ISO live in Coldplate's unpublished test kit.
 
 | Short | File |
 |---|---|
@@ -17,22 +40,15 @@ the new simulator should keep, rewrite or add.
 | PROTO | `Coldplate/docs/devices/octo-protocol.md` |
 | BEH | `Coldplate/docs/devices/octo-behaviour.md` |
 | FW | `Coldplate/crates/coldplate-ui/src/firmware.rs` (the `--demo` model) |
-| FIX | `virtual_OCTO/fixtures/octo-1021/` (serial already replaced) |
-| R | bench runs on the real OCTO, 12 Dec 2026, by test, as R:b1; reports in `local/bench/` (not tracked) |
+| FIX | `fixtures/octo-1021/` in this repository (serial already replaced) |
+| R | bench runs on the real OCTO, 12 Dec 2026, by test, as R:b1; reports in `local/bench/` (not published) |
 
 A number after a short name is a line, as `FAKE 412`.
 
 What the fake does is read from its code; the line says where. The marks
-apply to what the real device does:
-
-| Mark | Meaning |
-|---|---|
-| seen | in a USB recording, or read from the device (FIX counts) |
-| measured | behaviour measured on the device (BEH) |
-| reported | another project says so |
-| decoded | worked out from byte positions or values |
-| assumed | not shown; the reason follows |
-| open | not known |
+of [behaviour.md](behaviour.md#evidence-and-sources) apply to what the real
+device does. Here FIX counts as read from the device, and **measured** comes
+from BEH.
 
 ## Architecture
 
@@ -65,13 +81,21 @@ Locks: `Device.lock` (RLock, 214) guards device state. `Server.urb_lock`
 (RLock, 823) guards pending, held and answer queues. `Connection.send_lock`
 (568) serialises socket writes.
 
-Environment commands (`env`, 935-945): `water` (sensor 1 in °C), `flow`
-(l/h), `drift` (sensor 1 swings 30 ± 1.5 °C over 600 s with ±0.03 noise,
-366), `sensors` {n: value or "none"}, `headers` {n: "kind:max_rpm"}.
+Environment commands (`env`, 935-945):
 
-Default headers (215-216): fans 1-6 with top speeds 1715, 1477, 1405, 1363,
-1490, 1392 rpm; header 7 a pump (800 rpm at ≤20 %, 4800 at 100 %, 177);
-header 8 empty.
+| Command | Meaning |
+|---|---|
+| `water` | sensor 1 in °C |
+| `flow` | l/h |
+| `drift` | sensor 1 swings 30 ± 1.5 °C over 600 s with ±0.03 noise (366) |
+| `sensors` | {n: value or "none"} |
+| `headers` | {n: "kind:max_rpm"} |
+
+Default headers (215-216):
+
+- fans 1-6 with top speeds 1715, 1477, 1405, 1363, 1490, 1392 rpm;
+- header 7 a pump: 800 rpm at ≤20 %, 4800 at 100 % (177);
+- header 8 empty.
 
 ## What it gets right
 
@@ -145,8 +169,8 @@ header 8 empty.
 | Field | Fake | Device | Fix |
 |---|---|---|---|
 | `0x0F` saved checksum | changes only at a save (316) | also changes at an unsaved write, to the checksum in force before it (PROTO 58, seen on 2026-12-03; measured, R:b1); a names write leaves it | model the measured rule; `save-only` stays a host-test switch |
-| `0x1C` operating time | `operating + 1200 × floor(uptime / 1200)` from the dump base (213, 488); a restart resets `started`, so steps earned before it are lost and the value falls | a running total in 1200 s steps (PROTO 61, seen steps, assumed meaning); each start adds 1 modulo 1200 (decoded, `behaviour.md` "Operating seconds") | keep a running total that survives restarts; add 1 per start |
-| Output power rounding | `round(power × 100)` (502) | FIX fan 1: controller 3080, min 3 %, max 100 % gives 3287.6; the device reports 3287 (decoded: truncation; also all 13 fitted outputs of Coldplate's two recorded reports, `golden.md`) | truncate |
+| `0x1C` operating time | `operating + 1200 × floor(uptime / 1200)` from the dump base (213, 488); a restart resets `started`, so steps earned before it are lost and the value falls | a running total in 1200 s steps (PROTO 61, seen steps, assumed meaning); each start adds 1 modulo 1200 (decoded, [behaviour.md](behaviour.md) "Operating seconds") | keep a running total that survives restarts; add 1 per start |
+| Output power rounding | `round(power × 100)` (502) | FIX fan 1: controller 3080, min 3 %, max 100 % gives 3287.6; the device reports 3287 (decoded: truncation; also all 13 fitted outputs of Coldplate's two recorded reports, [golden.md](golden.md)) | truncate |
 | Controller rounding | `round(controller × 100)` (518), float curve (416-418) | FIX pump channel 7 at 33.87 °C: the curve gives 3117.99, the device reports 3117 (decoded, one report: truncation) | integer curve maths, truncating |
 | Strip blocks `0x125`, `0x12D` | writes only the scale word (519-521); brightness word left from the dump | last word is the brightness lit with (PROTO 83, assumed); its link to `0x304` and the scale is open (PROTO 576) | add as assumed; mark it so |
 | Undocumented bytes | `0x01-0x02`, `0x09-0x0C`, `0x11-0x13`, `0x20-0x3C`, `0x135-0x136`, `0x139-0x13A`, `0x13D-0x146` copied static from the dump | open; FIX reads `0x0002` at `0x01`, and `2710 2710 FFFF` at `0x141` | copy from FIX; list them as open |
@@ -283,25 +307,19 @@ for VMs (1028). `--port 0` takes a free port and writes it to `--ready` (896-898
 | `C0 07` wIndex 7 | MS OS 2.0 descriptor set | stall | 746-747 |
 | anything else | | stall, logged | 746-747 |
 
-The BOS holds an MS OS 2.0 platform capability (UUID
-`D8DD60DF-4589-4CC7-9CD2-659D9E648A9F`): Windows 8.1 and later, a 178-byte
-(`0xB2`) descriptor set, vendor code `0x07` (FIX `lsusb-v.txt` 99-117,
-seen; decoded from the MS OS 2.0 layout). Windows asks for it with
-`C0 07 0000 0007 00B2`. The fake stalls. The 178 bytes are in no source
-(open). They likely bind WinUSB to interface 0 (assumed). Without them the
-Windows software may not reach the bulk interface.
+The BOS announces an MS OS 2.0 descriptor set, which Windows asks for with
+`C0 07 0000 0007 00B2`. The fake stalls that request. The set and what it
+does are in [wire.md](wire.md) 1.5. Without it the Windows software may not
+reach the bulk interface.
 
 ### Not there
 
-- usbredir: none. QEMU's usbredir needs hello and capabilities, device and
-  interface and endpoint info, control, bulk and interrupt packets,
-  interrupt receiving, configuration and alt setting, reset and cancel
-  (assumed: from the usbredir protocol, not in these sources).
-- Packet-sized interrupt data: a usbredir host sends interrupt IN as
-  separate packets of at most 64 bytes (assumed). The report must then go
-  as 64, 64, 64, 64, 64, 7.
-- Bus reset: never seen by USB/IP; under usbredir a reset arrives as a
-  message (assumed).
+- usbredir: none. [usbredir.md](usbredir.md) says what QEMU's usbredir
+  needs.
+- Packet-sized interrupt data: under usbredir a report goes as 64, 64, 64,
+  64, 64, 7 ([usbredir.md](usbredir.md), "Interrupt IN").
+- Bus reset: never seen by USB/IP. Under usbredir a reset arrives as a
+  message ([usbredir.md](usbredir.md), "reset received").
 - More than one importer, by design.
 
 ## Faults and control API
@@ -325,12 +343,18 @@ save, sensors, overrides.
 | `silent` | status | no status reports; URBs stay queued | 786-787 | yes |
 | `reject` | writes | acknowledged, not kept | 739-740, 755-757 | yes |
 
-Faults to add: short or long status report; a status report with another
-serial or firmware (Coldplate drops those, PROTO 47-51); stale repeated
-report; old settings at a start (PROTO 110-115); factory names at a start;
-`EPROTO` on feature reports after interface 0 is released (PROTO 432-436,
-reported); a halted endpoint that needs `CLEAR_FEATURE`; link latency for
-the VM path.
+Faults to add:
+
+- short or long status report;
+- a status report with another serial or firmware (Coldplate drops those,
+  PROTO 47-51);
+- stale repeated report;
+- old settings at a start (PROTO 110-115);
+- factory names at a start;
+- `EPROTO` on feature reports after interface 0 is released (PROTO
+  432-436, reported);
+- a halted endpoint that needs `CLEAR_FEATURE`;
+- link latency for the VM path.
 
 ### Control socket (FAKE 914-996)
 
@@ -348,11 +372,15 @@ per line out.
 | `disconnect` | | drops the connection | 950-952 |
 | `quit` | | stops the server | 953-955 |
 
-`state` (529-542): `serial`, `firmware`, `settings`, `names`,
-`saved-settings`, `saved-names` (hex), `overrides` (10 × [in, out, scale]),
-`software` (16 raw or null), `drive` (8 × controller, output, rpm, boost),
-`temperatures`, `flow`, `alarms` [now, seen], `faults`, `counters`,
-`starts`, `environment`.
+`state` (529-542) holds these keys:
+
+- `serial`, `firmware`;
+- `settings`, `names`, `saved-settings`, `saved-names` (hex);
+- `overrides` (10 × [in, out, scale]);
+- `software` (16 raw or null);
+- `drive` (8 × controller, output, rpm, boost);
+- `temperatures`, `flow`, `alarms` [now, seen];
+- `faults`, `counters`, `starts`, `environment`.
 
 Counter kinds (247-249): `write-settings`, `write-names`, `save`, `query`,
 `sensors`, `overrides`, `sound`, `refused`, `rejected`, `fault`, `power`,
@@ -370,9 +398,9 @@ drop-in: the harness must move to it.
 - It loads one file, `tools/fake_octo.py`, by path. The simulator is a
   package: the harness calls `virtual_octo.control.control` and takes its
   constants from the `virtual_octo` modules instead.
-- It attaches over USB/IP to this computer. The simulator forbids that
-  (`AGENTS.md`); the harness must attach inside a VM, over usbredir or with
-  `usbip attach` in the guest to 10.0.2.2.
+- It attaches over USB/IP to the host itself. The simulator forbids that
+  ([AGENTS.md](../../AGENTS.md)). The harness must attach inside a VM, over
+  usbredir or with `usbip attach` in the guest to 10.0.2.2.
 - It uses the serial `99999-00001`, which does not fit two 16-bit halves.
   The simulator refuses it.
 
@@ -381,7 +409,7 @@ drop-in: the harness must move to it.
 | Command line | LIB 98-107 | `serve --port 0 --control PATH --ready FILE --interval 1.0 [--fault N[=V]]… [--firmware N] [--settings FILE]`; also `--host`, `--serial`, `--names` (FAKE 1027-1037) |
 | Start | LIB 108-117 | stdin and stdout null, stderr to `server.log`, own session; ready when both the port file and the socket exist, within 5 s |
 | Control client | LIB 37-39, 119-123 | loads `tools/fake_octo.py` by path and calls its `control(path, request)`; the module must also give `DUMP`, `STATUS_LEN`, `SETTINGS_LEN`, `NAMES_LEN`, `FAN_BASES`, `CHANNEL`, `CHANNEL_LEN`, `NO_VALUE`, `SAVE_REPORT`, `BUSID`, `BUSNUM`, `DEVNUM`, `USBIP_VERSION`, op codes, `EPIPE`, `ECONNRESET`, `SERIAL`, `checksum_ok`, `sealed`, `u16`, `i16`, `put16`, `recv_exact` (CHECK) |
-| Attach | LIB 146-161 | old harness only: `sudo usbip --tcp-port PORT attach -r 127.0.0.1 -b 99-1` on this computer, which the simulator forbids; attach inside a VM instead |
+| Attach | LIB 146-161 | old harness only: `sudo usbip --tcp-port PORT attach -r 127.0.0.1 -b 99-1` on the host, which the simulator forbids; attach inside a VM instead |
 | Finding it | LIB 64-74 | hidraw whose `HID_UNIQ` is `99999-00001` and `HID_ID` ends `00000C70:0000F011` |
 | vhci port | LIB 34, 49-61, 171-172 | devid `00630001`: bus 99, dev 1 must stay |
 | Detach and restart | LIB 174-199 | `usbip detach -p`; `restart` then wait for detached and attach again |
@@ -400,7 +428,7 @@ What changes with the new defaults:
 |---|---|---|
 | Serial `10000-00001` | LIB 31-32, 72, 339; F01 64; CHECK 225, 247, 264 | set both constants to `10000-00001`, the report serial too (not `65535-00001`). `--serial 99999-00001` is refused |
 | A package, not one file | LIB 37-39, 119-123; CHECK | call `virtual_octo.control.control`; take constants from `virtual_octo.reports`, `virtual_octo.usbip` and `virtual_octo` |
-| No attach on this computer | LIB 146-161 | attach inside a VM: usbredir, or `usbip attach -r 10.0.2.2` in the guest |
+| No attach on the host | LIB 146-161 | attach inside a VM: usbredir, or `usbip attach -r 10.0.2.2` in the guest |
 | FIX profile 1, not 2 | CHECK 264 | read the profile from the fixture |
 | Flow 0 by default | CHECK 256 (F01 77 compares with the fake's own flow, so it holds) | CHECK sets `env flow=…` first |
 | Fixture folder `fixtures/octo-1021` | FAKE 47; CHECK 218, 234, 240 | keep `DUMP` pointing at it |
@@ -427,9 +455,11 @@ these sources (open): ISO hides only `/sys/class/hidraw` and
 
 - Whether the device answers GET_REPORT of input report 1 on EP0.
 - What the device does with a settings or names write of the wrong
-  length, a bad CRC, or another value at `0x01`; and with a bad save.
-- What it does with `0x04` and `0x0C` packets with a bad CRC, a query of
-  another length, two queries before a read, and a short bulk IN read.
+  length, a bad CRC, or another value at `0x01`.
+- What the device does with a bad save.
+- What it does with `0x04` and `0x0C` packets with a bad CRC.
+- What it does with a query of another length, two queries before a read,
+  and a short bulk IN read.
 - Factory names beyond the six seen; factory settings.
 - Undocumented status bytes listed above.
 - Strip brightness word and its link to `0x304`, `0x306` and the scale.
@@ -473,12 +503,12 @@ these sources (open): ISO hides only `/sys/class/hidraw` and
 
 ## Checked
 
-Checked by the completeness critic on 2026-12-09.
+This page was checked against its sources on 2026-12-09.
 
-- Output rounding was said to rest on one report. Coldplate's two recorded
+- Output rounding rests on more than one report. Coldplate's two recorded
   status reports (`fixtures/golden/vectors.json`) floor all 13 fitted
-  outputs too. The curve step still rests on FIX alone. Fixed.
-- `0x1C`: the known reports show +1 per device start, modulo 1200. Added to
-  the fix.
+  outputs too. The curve step rests on FIX alone.
+- `0x1C`: the known reports show +1 per device start, modulo 1200. The fix
+  includes it.
 - `serial_halves` (FAKE 105-107) and the default headers (FAKE 215-216)
-  were read and match.
+  match.

@@ -8,8 +8,8 @@ control for compatible Aqua Computer hardware.
 ## The simulator never meets the real device
 
 - Serve the virtual OCTO only to a VM: over QEMU's usbredir, or over
-  USB/IP attached inside the guest. Never attach it to this computer's own
-  USB. A Coldplate service runs here and drives the real OCTO; it could take
+  USB/IP attached inside the guest. Never attach it to the host's own
+  USB. A Coldplate service on the host may drive a real OCTO; it could take
   the virtual one instead, and the pump would lose its software sensors.
 - Never pass the real OCTO into a VM that also has the virtual one.
 - Stop only a process you started, never one found by its name.
@@ -48,8 +48,8 @@ Reading is always allowed: status reports, settings reads, passive capture.
 
 ## Git
 
-- Commit or push only when asked. The repository is private; making it
-  public needs the owner's word.
+- Commit or push only when asked. The repository is public: nothing
+  private goes in a commit, an issue or a pull request.
 - A commit title names the area, then what holds now: `usbredir: answers
   the hello`.
 - Python 3.11 or newer, standard library only.

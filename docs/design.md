@@ -1,12 +1,27 @@
 # Design
 
-How virtual_OCTO is built. The specs in `docs/spec/` say what the OCTO does;
-this file says where each part of that lives in the code and how the parts
-call each other. `docs/fidelity.md` lists the facts each behaviour rests on.
+This page describes how virtual_OCTO is built: where each behaviour lives in the code and how the parts call each other.
+It is for contributors who change the simulator.
+
+The specs in [`docs/spec/`](spec/) say what the OCTO does.
+[Fidelity](fidelity.md) lists the facts each behaviour rests on.
+Coldplate's earlier fake OCTO, [audited in the specs](spec/existing-fake.md), is called "the earlier fake" below.
+
+## Contents
+
+- [Layout](#layout)
+- [Units](#units)
+- [Clock](#clock)
+- [Threading](#threading)
+- [One tick (25 ms)](#one-tick-25-ms)
+- [Interfaces](#interfaces)
+- [Choices on open points](#choices-on-open-points)
+- [Modules and tests](#modules-and-tests)
+- [The harness's names](#the-harnesss-names)
 
 ## Layout
 
-```
+```text
 virtual_octo/
   __init__.py     FIXTURES, fixture(), SERIAL
   clock.py        Clock, ManualClock, RealClock, Timer
@@ -23,9 +38,13 @@ virtual_octo/
 tests/test_*.py   python3 -m unittest
 ```
 
-Calls go down this list only: transports and control call `device`; `device`
-calls `memory`, `firmware`, `plant`, `descriptors`, `reports`; `firmware`
-reads `plant.Readings` and `reports.Settings`; `memory` uses `reports`.
+Calls go down this list only:
+
+- transports and control call `device`;
+- `device` calls `memory`, `firmware`, `plant`, `descriptors` and `reports`;
+- `firmware` reads `plant.Readings` and `reports.Settings`;
+- `memory` uses `reports`.
+
 Nothing imports a transport but `__main__`.
 
 ## Units
@@ -98,11 +117,11 @@ The device schedules two series on it at construction:
 
 The next report deadline advances by the requested period, at least one tick.
 When the deadline falls between ticks, a one-shot timer sends the most
-recent state. Power loss and close cancel both timers. `device.now_ms` is the time of the last tick and moves in
-steps of 25 ms. Requests between ticks act at that time. One exception: a
-software sensor packet is stamped with `clock.now_ms()` at its arrival, so
-its 15 s run from then and it lapses at the first tick at or after arrival
-+ 15000 ms.
+recent state. Power loss and close cancel both timers.
+`device.now_ms` is the time of the last tick and moves in steps of 25 ms.
+Requests between ticks act at that time.
+A software sensor packet is the exception: it is stamped with `clock.now_ms()` at its arrival.
+Its 15 s run from then, and it lapses at the first tick at or after arrival + 15000 ms.
 
 A transport's delayed reply (`Reply.delay_ms`) goes through
 `clock.call_later`, so `slow` faults stay deterministic under `ManualClock`.
@@ -136,7 +155,7 @@ Rules:
 
 ## One tick (25 ms)
 
-```
+```text
 _tick():
   now_ms += 25
   readings = plant.readings()                    # before this evaluation (turning)
@@ -150,17 +169,18 @@ _tick():
       schedule one timer to send it at that deadline
 ```
 
-Status building, in `Device`: a `reports.Status` filled from `memory`
-(serial, hardware, firmware, `0x0F`, uptime, starts, operating seconds),
-`firmware.sensed` (temperatures with offsets, software sensors, flow),
-`plant.readings()` (supply, per-fan words), `firmware` (power words,
-flags, controller records, alarms). Totals `0x77` and `0x79` are the sums
+`Device` builds each status as a `reports.Status`, filled from these parts:
+
+- `memory`: serial, hardware, firmware, `0x0F`, uptime, starts, operating seconds;
+- `firmware.sensed`: temperatures with offsets, software sensors, flow;
+- `plant.readings()`: supply, per-fan words;
+- `firmware`: power words, flags, controller records, alarms.
+ Totals `0x77` and `0x79` are the sums
 of the fan words. `reports.build_status(status, template)` writes it over
 the dump's `input-01.bin`, which supplies every byte of unknown meaning.
 
-Cost: a tick must stay under 0.1 ms on this machine, so a simulated
-minute (2400 ticks) runs in a quarter second. `Memory.parsed` is decoded
-once per settings write, never per tick.
+The budget is under 0.1 ms per tick. A simulated minute (2400 ticks) then runs in a quarter second.
+The code decodes `Memory.parsed` once per settings write, never per tick.
 
 ## Interfaces
 
@@ -172,7 +192,7 @@ SERIAL = "10000-00001"
 def fixture(name: str) -> bytes # FIXTURES / name, e.g. "feature-03.bin", "descriptors/bos.bin"
 ```
 
-### `descriptors.py` (B1)
+### `descriptors.py`
 
 ```python
 @dataclass(frozen=True)
@@ -215,24 +235,25 @@ class Descriptors:
 - Bytes come from `fixtures/octo-1021/` (device and configuration from
   `usb-descriptors.bin`; the rest from `descriptors/`). String 3 is built
   from `serial` in UTF-16LE.
-- `answer` covers standard requests, HID class requests other than
-  GET_REPORT and SET_REPORT, HID GET_DESCRIPTOR (`81 06 21xx`, `22xx`) and
+- `answer` covers standard requests and HID class requests other than
+  GET_REPORT and SET_REPORT. It also covers HID GET_DESCRIPTOR (`81 06 21xx`, `22xx`) and
   vendor requests (MS OS 2.0 set, MS OS 1.0 answers). It returns `None` for
   GET_REPORT and SET_REPORT on interface 1, which the device handles. Any
   other request gets `Reply(STALL)`.
 - IN answers are cut to wLength. Device qualifier and other-speed
   configuration stall (seen).
-- `fixtures/octo-1021/descriptors/` settles what `wire.md` and `hosts.md`
-  still call open: string `0xEE` answers `MSFT100` with vendor code 7; the
-  178-byte MS OS 2.0 set binds WinUSB to interface 0; the MS OS 1.0 vendor
-  requests (`C0 07` wIndex 4, `C0`/`C1 07` wIndex 5) answer zeros, 40 and
-  146 bytes before the cut; string 0 is `0x0409` alone. `bos.bin` holds one
-  capability, the MS OS 2.0 platform one, though its README also names a
-  USB 2.0 extension.
+- [`fixtures/octo-1021/descriptors/`](../fixtures/octo-1021/descriptors/README.md)
+  gives these answers:
+  - string `0xEE` answers `MSFT100` with vendor code 7;
+  - the 178-byte MS OS 2.0 set binds WinUSB to interface 0;
+  - the MS OS 1.0 vendor requests (`C0 07` wIndex 4, `C0`/`C1 07` wIndex 5)
+    answer zeros, 40 and 146 bytes before the cut;
+  - string 0 is `0x0409` alone;
+  - `bos.bin` holds one capability, the MS OS 2.0 platform one.
 - SET_CONFIGURATION, SET_INTERFACE, CLEAR_FEATURE(ENDPOINT_HALT),
   SET_FEATURE(ENDPOINT_HALT), SET_IDLE change `usb`; GET_* read it.
 
-### `reports.py` (B1)
+### `reports.py`
 
 Pure functions and frozen dataclasses; no state.
 
@@ -313,7 +334,7 @@ def is_save(report: bytes) -> bool                          # exactly SAVE_REPOR
 `parse_screen` also for a record or LED count out of range. What to
 do then is the device's choice (see "Choices").
 
-### `memory.py` (B2)
+### `memory.py`
 
 ```python
 FACTORY_NAMES: tuple[str, ...]          # 42; the seen ones exact, the rest assumed
@@ -361,14 +382,14 @@ class Memory:
     def profile(self) -> int                        # settings in force, 0x65C
 ```
 
-- `power_on` takes settings and names from flash (factory names when
-  `names_valid` is false), adds a start, sets uptime 0, adds 1 to the
-  operating seconds as `behaviour.md` "Operating seconds" says, and stores
+- `power_on` takes settings and names from flash, with factory names when
+  `names_valid` is false. It adds a start and sets uptime 0. It adds 1 to the
+  operating seconds as `behaviour.md` "Operating seconds" says. It stores
   the flash file when `path` is set.
 - `save` copies RAM to flash and stores the file.
 - Overrides and software sensors are not here: they are firmware RAM.
 
-### `firmware.py` (B3)
+### `firmware.py`
 
 A port of Coldplate's `firmware.rs` in integers, plus every rule of
 `behaviour.md`.
@@ -421,13 +442,17 @@ class Firmware:
     def controller_status(self) -> list[ControllerStatus]   # 10, status 0xE5 + 8n
 ```
 
-`tick` does, in order: software sensor ages; `Sensed` from `readings` and
-the settings (offsets, flow from pulses); the three passes of
-`behaviour.md` "Per-fan control" with one target loop per target fan per
-tick and the live error; fan flags; alarms with their measured delays;
-the signal output.
+`tick` does, in order:
 
-### `plant.py` (B3)
+1. software sensor ages;
+2. `Sensed` from `readings` and the settings (offsets, flow from pulses);
+3. the three passes of `behaviour.md` "Per-fan control", with one target
+   loop per target fan per tick and the live error;
+4. fan flags;
+5. alarms with their measured delays;
+6. the signal output.
+
+### `plant.py`
 
 What hangs on the OCTO: sensors, fans, pump, flow meter, supply. Floats
 inside; `Readings` in device units.
@@ -459,16 +484,23 @@ class Plant:
     def set_environment(self, changes: dict) -> dict
 ```
 
-Environment keys, as the old fake's `env`: `water` (°C or `None` to drift),
-`drift` (bool), `flow` (l/h; a number fits a meter, `None` removes it),
-`sensors` ({"1".."4": °C or "none"}), `headers` ({"1".."8":
-"kind:full_rpm"}) and `supply` (V). Generic fans keep their speed
+Environment keys, as in the earlier fake's `env`:
+
+| Key | Value |
+|---|---|
+| `water` | °C, or `None` to drift |
+| `drift` | bool |
+| `flow` | l/h; a number fits a meter, `None` removes it |
+| `sensors` | {"1".."4": °C or "none"} |
+| `headers` | {"1".."8": "kind:full_rpm"} |
+| `supply` | V |
+ Generic fans keep their speed
 on a change. Attaching or removing the measured `spare` profile starts
 from rest. Power and boost state drive its estimated speed and current.
 Noise comes from the seeded xorshift32 of
 `behaviour.md` "How the demo drives the model", so runs repeat.
 
-### `device.py` (B4)
+### `device.py`
 
 ```python
 FAULTS: dict[str, tuple[str, ...]]     # name -> default targets
@@ -531,9 +563,8 @@ class Device:
     def close(self) -> None              # stops its clock series, stores flash
 ```
 
-- `control` parses the setup, applies faults, sends GET_REPORT and
-  SET_REPORT on interface 1 to its own handlers (settings 3, names 8, input
-  1, save as output 2 and as feature 2) and everything else to
+- `control` parses the setup and applies faults. GET_REPORT and SET_REPORT on interface 1 go to its own handlers.
+  These are settings 3, names 8, input 1, and the save as output 2 and as feature 2. Everything else goes to
   `descriptors.answer`.
 - `interrupt_in(0x83, n)` returns up to `n` bytes of the report being sent;
   the rest stays for the next call. A transfer never crosses into the next
@@ -545,7 +576,7 @@ class Device:
   `power(True)`. Transports unplug and plug on them.
 - While `powered` is false every USB call returns `Reply(ERROR)`.
 
-Faults, as in the old fake, plus new ones:
+Faults, as in the earlier fake, plus new ones:
 
 | Fault | Default targets | Effect |
 |---|---|---|
@@ -569,10 +600,14 @@ Faults, as in the old fake, plus new ones:
 | `busy` | settings, names | `Reply(STALL)` for a read within `value` ms (5) of a settings write, by the clock. Names reads stalling is assumed |
 | `wedge` | settings, names, write-settings, write-names, save | Count gaps of at most `value` ms (100) between valid settings writes while armed. Rejects and invalid reports do not count. On the second short gap (`WEDGE_PAIRS`, assumed from R:b6), the write gets `Reply(HANG)` without changing RAM. Later requests on the targets get `Reply(STALL)`. The output-report save stalling is assumed. Status reports, bulk and descriptors stay normal. A USB reset, detach, power cut, `Faults.clear` or switching `wedge` off clears the fault state and count. `state()["wedged"]` shows the state. The fault stays armed until its `count` runs out or it is switched off |
 
-`Faults.set` checks `value` and `count`. `slow`, `latency`, `eproto`,
-`busy` and `wedge` take 0..3600000 ms, `short` 0..327, `long` 327..65535, `firmware`
-0..65535, `serial` `AAAAA-BBBBB` or 0..65535; `count` is a whole number
-from 1. Anything else is a `ValueError`, so the control API refuses it and
+`Faults.set` checks `value` and `count`:
+
+- `slow`, `latency`, `eproto`, `busy` and `wedge` take 0..3600000 ms;
+- `short` takes 0..327 and `long` 327..65535;
+- `firmware` takes 0..65535;
+- `serial` takes `AAAAA-BBBBB` or 0..65535;
+- `count` is a whole number from 1.
+ Anything else is a `ValueError`, so the control API refuses it and
 nothing fails later inside a transfer or a tick.
 
 `Device.claim(owner)` and `release(owner)` keep one host at a time. A
@@ -580,22 +615,29 @@ transport claims the device when it plugs in or imports it and releases it
 when it unplugs or the connection ends. A release tells the other
 listeners through `device_free()`, so a waiting usbredir guest plugs in.
 
-`state()` keeps the old fake's keys and shapes (`serial`, `firmware`,
-`settings`, `names`, `saved-settings`, `saved-names`, `overrides` as 10 ×
-`[in, out, scale]`, `software` as 16 raw or `null`, `drive` as 8 ×
-`{controller, output, rpm, boost}` in % floats, `temperatures` in °C,
-`flow` in l/h, `alarms` `[now, seen]`, `faults`, `counters`, `starts`,
-`environment`) and adds `uptime`, `saved-checksum`, `profile`, `signal`,
-`flags`, `time-ms`, `wedged`, `last-sound` and `last-screen`. `last-sound`
-holds the 48 data bytes of the last accepted sound packet, or `null`
-before the first one since power on. `last-screen` holds 12 entries, one
-per LED controller record: the last accepted screen packet for it as hex,
-or `null` before the first one since power on. Counter kinds are the old
-ones plus `sound`, `screen`,
-`unknown`, `wedge` (each time it sets in) and `unwedge` (each time it
-clears). Event lines are `"<device ms> <kind>: <text>"`.
+`state()` keeps the earlier fake's keys and shapes:
 
-### `usbip.py` (B5)
+- `serial`, `firmware`, `settings`, `names`, `saved-settings`, `saved-names`;
+- `overrides` as 10 × `[in, out, scale]`;
+- `software` as 16 raw or `null`;
+- `drive` as 8 × `{controller, output, rpm, boost}` in % floats;
+- `temperatures` in °C, `flow` in l/h, `alarms` `[now, seen]`;
+- `faults`, `counters`, `starts`, `environment`.
+
+It adds `uptime`, `saved-checksum`, `profile`, `signal`, `flags`,
+`time-ms`, `wedged`, `last-sound` and `last-screen`.
+
+- `last-sound` holds the 48 data bytes of the last accepted sound packet,
+  or `null` before the first one since power on.
+- `last-screen` holds 12 entries, one per LED controller record. Each is
+  the last accepted screen packet for it as hex, or `null` before the first
+  one since power on.
+
+Counter kinds are the earlier fake's plus `sound`, `screen`, `unknown`,
+`wedge` (each time it sets in) and `unwedge` (each time it clears).
+Event lines are `"<device ms> <kind>: <text>"`.
+
+### `usbip.py`
 
 ```python
 BUSID, BUSNUM, DEVNUM, USBIP_VERSION = "99-1", 99, 1, 0x0111
@@ -622,12 +664,12 @@ class UsbipServer:
 none while a usbredir guest has the device: then the device list is empty
 and an import gets `ST_DEV_BUSY`. It registers as a `Listener` while
 imported: `in_ready` answers waiting URBs on `0x81` and `0x83`;
-`power(False)` drops the connection, as the old `restart` did. URBs on one
+`power(False)` drops the connection, as the earlier fake's `restart` does. URBs on one
 IN or bulk endpoint complete in order. A bulk IN answer that a bulk OUT
 produced waits until that OUT's RET_SUBMIT has gone out. An exception
 inside a request answers that URB with `EPROTO` and keeps the connection.
 
-### `usbredir.py` (B6)
+### `usbredir.py`
 
 ```python
 OUR_CAPS = 0xFE
@@ -649,10 +691,13 @@ class UsbredirServer:
 ```
 
 A new connection replaces the old one. It registers as a `Listener`:
-`in_ready(0x83)` while receiving pulls `interrupt_in(0x83, 64)` until
-`None` and sends each piece as an `interrupt_packet`; `in_ready(0x81)`
-answers pending bulk IN packets; `power(False)` sends `device_disconnect`,
-`power(True)` sends `interface_info`, `ep_info`, `device_connect`.
+
+- `in_ready(0x83)` while receiving pulls `interrupt_in(0x83, 64)` until
+  `None` and sends each piece as an `interrupt_packet`;
+- `in_ready(0x81)` answers pending bulk IN packets;
+- `power(False)` sends `device_disconnect`;
+- `power(True)` sends `interface_info`, `ep_info`, `device_connect`.
+
 `set_configuration`, `get_configuration`, `set_alt_setting`,
 `get_alt_setting` packets go to the `Device` methods of those names;
 `reset` goes to `Device.reset()` after the pending packets are cancelled.
@@ -662,7 +707,7 @@ piece holds back those after it. The bulk IN answer to `C8 64` goes out
 after the bulk OUT's reply. An exception inside a control or bulk packet
 answers it with status 3 (ioerror).
 
-### `control.py` (B4)
+### `control.py`
 
 ```python
 class Transport(Protocol):
@@ -688,17 +733,18 @@ def parse_words(words: Sequence[str]) -> dict
 Commands: `state` (adds `attached`, `port`, `transports`), `events`,
 `fault`, `clear`, `env`, `restart` (optional `off_ms`), `disconnect`,
 `quit`. One JSON object per line in; `{"ok": true, …}` or `{"ok": false,
-"error": …}` per line out. Word syntax as the old fake's `ctl`. `env` is
-all or nothing: a refused change, NaN or infinity included, leaves the
-environment as it was.
+"error": …}` per line out. Word syntax as in the earlier fake's `ctl`.
+The `env` command is all or nothing. A refused change, NaN or infinity
+included, leaves the environment as it was.
 
-`start` makes the socket's folder. It refuses a path that is not a socket,
-and a socket another simulator answers on; a stale socket is replaced.
+`start` makes the socket's folder. It refuses a path that is not a socket.
+It also refuses a socket another simulator answers on.
+A stale socket is replaced.
 `stop` removes the socket only while it is still the one it bound.
 
-### `__main__.py` (B4)
+### `__main__.py`
 
-```
+```text
 python3 -m virtual_octo serve [--usbip PORT] [--usbredir PORT] [--control PATH]
     [--ready FILE] [--state FILE] [--fault NAME[=VALUE]]... [--firmware N]
     [--serial S] [--settings FILE] [--names FILE] [--interval SECONDS] [--unpaced]
@@ -720,65 +766,62 @@ def main(argv: Sequence[str] | None = None) -> int
   stores the flash file and removes the control socket. The flash file's
   folder is made when missing. A bad option, fault value or path ends the
   start with a one-line message and exit status 2.
-- `ctl` exits 0 when the reply is `ok`, 1 when the simulator refused the
-  command, and 2 when it cannot reach the simulator or read the words.
+- `ctl` exits 0 when the reply is `ok` and 1 when the simulator refused the
+  command. It exits 2 when it cannot reach the simulator or read the words.
 
 ## Choices on open points
 
-Where the specs leave a fact open, the builders take these choices, so the
-modules agree. Each is **assumed** in `docs/fidelity.md`.
+Where the specs leave a fact open, the code takes these choices, so the
+modules agree. Each is **assumed** in [Fidelity](fidelity.md).
 
-| Point | Choice | Owner |
+| Point | Choice | Module |
 |---|---|---|
-| Firmware evaluation rate (b16) | every 25 ms tick, live readings | B3 |
-| Report waiting while no host polls (a13) | the newest replaces an untouched one; a started one finishes first | B4 |
-| First report | one period after power-on | B4 |
-| GET_REPORT input 1 (a8) | answered with a freshly built status | B4 |
-| GET_REPORT wLength ≠ length (a9) | `min(wLength, length)` bytes | B4 |
-| Bad settings or names write (b3, b4) | refused, acknowledged (`refused_writes="ack"`), counted `refused` | B2, B4 |
-| `0x0F` delay after a save (b1) | 0 ms so the first report carries the new checksum (P:58, R:b1) | B2 |
-| Bad CRC or length on `0x04`, `0x0C`, `0x0A` (b7) | ignored, acknowledged, counted `refused` | B4 |
-| `0x0B` of another length, record or LED count | ignored, acknowledged, counted `refused` | B4 |
-| Unknown bulk selector | acknowledged, counted `unknown` | B4 |
-| Several queries before a read (a22) | answers queue FIFO | B4 |
-| SET_IDLE, SET_PROTOCOL | acknowledged | B1 |
-| GET_STATUS interface, endpoint | `00 00`; endpoint bit 0 while halted | B1 |
-| USB reset, SET_CONFIGURATION (b21) | device state kept; the interrupt buffer and bulk IN answers cleared; a reset keeps the configuration | B4 |
-| Overrides at power-on (d1) | neutral | B3 |
-| Controller state at power-on (d4) | running, target state 0 | B3 |
-| Temperature offsets (d9) | in the report and the controller input | B3 |
-| Flow from pulses (d7) | pulses per hour × 10 / pulses per litre × (10000 + correction) / 10000, floored | B3 |
-| Signal output (d8) | acts on alarms raised now | B3 |
-| Zero-length packet after a multiple of 64 | none sent; no OCTO transfer is one | B5, B6 |
+| Firmware evaluation rate (b16) | every 25 ms tick, live readings | `firmware.py` |
+| Report waiting while no host polls (a13) | the newest replaces an untouched one; a started one finishes first | `device.py` |
+| First report | one period after power-on | `device.py` |
+| GET_REPORT input 1 (a8) | answered with a freshly built status | `device.py` |
+| GET_REPORT wLength ≠ length (a9) | `min(wLength, length)` bytes | `device.py` |
+| Bad settings or names write (b3, b4) | refused, acknowledged (`refused_writes="ack"`), counted `refused` | `memory.py`, `device.py` |
+| `0x0F` delay after a save (b1) | 0 ms so the first report carries the new checksum (P:58, R:b1) | `memory.py` |
+| Bad CRC or length on `0x04`, `0x0C`, `0x0A` (b7) | ignored, acknowledged, counted `refused` | `device.py` |
+| `0x0B` of another length, record or LED count | ignored, acknowledged, counted `refused` | `device.py` |
+| Unknown bulk selector | acknowledged, counted `unknown` | `device.py` |
+| Several queries before a read (a22) | answers queue FIFO | `device.py` |
+| SET_IDLE, SET_PROTOCOL | acknowledged | `descriptors.py` |
+| GET_STATUS interface, endpoint | `00 00`; endpoint bit 0 while halted | `descriptors.py` |
+| USB reset, SET_CONFIGURATION (b21) | device state kept; the interrupt buffer and bulk IN answers cleared; a reset keeps the configuration | `device.py` |
+| Overrides at power-on (d1) | neutral | `firmware.py` |
+| Controller state at power-on (d4) | running, target state 0 | `firmware.py` |
+| Temperature offsets (d9) | in the report and the controller input | `firmware.py` |
+| Flow from pulses (d7) | pulses per hour × 10 / pulses per litre × (10000 + correction) / 10000, floored | `firmware.py` |
+| Signal output (d8) | acts on alarms raised now | `firmware.py` |
+| Zero-length packet after a multiple of 64 | none sent; no OCTO transfer is one | `usbip.py`, `usbredir.py` |
 
-## Builders
+## Modules and tests
 
-| Builder | Files | Tests |
-|---|---|---|
-| architect | `clock.py`, `__init__.py` (done) | `test_clock.py` |
-| B1 wire | `descriptors.py`, `reports.py` | `test_descriptors.py`, `test_reports.py`, `test_golden.py` |
-| B2 memory | `memory.py` | `test_memory.py` |
-| B3 firmware | `firmware.py`, `plant.py` | `test_firmware.py`, `test_plant.py` |
-| B4 device | `device.py`, `control.py`, `__main__.py` | `test_device.py`, `test_control.py` |
-| B5 usbip | `usbip.py` | `test_usbip.py` |
-| B6 usbredir | `usbredir.py` | `test_usbredir.py` |
+| Files | Tests |
+|---|---|
+| `clock.py`, `__init__.py` | `test_clock.py` |
+| `descriptors.py`, `reports.py` | `test_descriptors.py`, `test_reports.py` |
+| `memory.py` | `test_memory.py` |
+| `firmware.py`, `plant.py` | `test_firmware.py`, `test_plant.py` |
+| `device.py`, `control.py`, `__main__.py` | `test_device.py`, `test_control.py` |
+| `usbip.py` | `test_usbip.py` |
+| `usbredir.py` | `test_usbredir.py` |
+| all of them, through each transport | `test_integration.py` |
 
-- Code against the stubs' signatures. A change to a public signature goes
-  to the integrator, not into another builder's file.
-- Tests run with `python3 -m unittest` from the repository root, use
-  `ManualClock`, and bind sockets to 127.0.0.1 port 0. The whole suite
-  stays well under a minute.
+- Tests use `ManualClock` and bind sockets to 127.0.0.1 port 0. The whole
+  suite stays well under a minute. [Testing](testing.md) shows how to run it.
 - A test that holds device bytes names the fixture or vector it took them
   from.
-- Each builder hands the integrator a list of the facts its code
-  reproduces: the behaviour, the mark (seen, measured, reported, decoded,
-  assumed, open), and the source as the specs cite it. The integrator
-  writes `docs/fidelity.md` from those lists.
+- Each behaviour the code reproduces has a row in [Fidelity](fidelity.md).
+  The row gives the behaviour, the mark (seen, measured, reported, decoded,
+  assumed, open), and the source as the specs cite it.
 
 ## The harness's names
 
-Coldplate's test kit loads the old fake by path and reads some of its
-names. They live here:
+Coldplate's test kit reads some names the earlier fake also offers. They
+live here:
 
 | Name | Module |
 |---|---|
