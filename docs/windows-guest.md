@@ -141,7 +141,26 @@ These are the most frequent values in each interval. The other 42
 payload bytes stayed zero. Byte 25 tracked combined volume on the first
 controller of strip 2. This measures the Windows sender only. The
 simulator exposes the last valid payload as `last-sound` in `ctl state`.
-The physical response and the remaining effects are **open**.
+The physical response is **open**.
+
+## Independent sound inputs
+
+On 13 December 2026 a Windows guest played 125 Hz, 600 Hz and 2.5 kHz
+tones with three controllers active. Sound flash followed left volume,
+right volume, Low and High. Sound slider followed the reverse order.
+Sound shift followed right and left. For a steady left tone the first
+twelve data bytes were `ff000000 000000ff 0000ffe1` (**seen**, W).
+
+A second run used mixed volume, Low, Mid and High on Flash, the reverse
+on Slider and Low and Mid on Shift. Every one of 889 packets had the
+second group of four bytes in reverse order. Shift's trigger bytes
+matched Flash's Low and Mid throughout. A band triggered briefly at tone
+edges. With a steady low tone the trigger cleared while the level stayed
+at 214. Volume triggers changed with gain.
+
+After a change from Flash to Shift the panel showed sources 1 and 3.
+The hidden sources kept sending until a new choice replaced them.
+Source choices sent no settings writes. The simulator keeps all 48 bytes.
 
 ## Screen lighting on the virtual OCTO
 

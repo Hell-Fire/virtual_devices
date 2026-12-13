@@ -334,7 +334,7 @@ Colours: `00FF00` → `01 FF FF FF`, `0000FF` → `03 FF FF FF`, `FFFFFF` →
 - Why fan 7 shows speed with 0 mA and 0 W.
 - The device-answer bytes 10..11 and whether the profile byte follows `0x65C` at once. The test's profile 2 may be made up.
 - The colour gradient default flags `0x0007`. The notes give only `0x08` and `0x10` for this effect.
-- The Coldplate vectors omit sound packet `0x0A` and screen packet `0x0B`. The simulator's `tests/test_device.py` uses two [tone recordings](../windows-guest.md#sound-bars-on-the-virtual-octo) and one [screen tick](../windows-guest.md#screen-lighting-on-the-virtual-octo). The physical response is open.
+- The Coldplate vectors omit sound packet `0x0A` and screen packet `0x0B`. The simulator's `tests/test_device.py` uses [tone recordings](../windows-guest.md#sound-bars-on-the-virtual-octo), [independent inputs](../windows-guest.md#independent-sound-inputs) and one [screen tick](../windows-guest.md#screen-lighting-on-the-virtual-octo). The physical response is open.
 - The settings report the device holds from the factory. `led-factory-colour-sequence` is named "factory", but the notes say the factory state was never read.
 - How the device answers a settings or names write with a bad CRC or a wrong length. No test covers it.
 - The HID report descriptor, USB descriptors and the 1013-byte names dump are not in Coldplate's tests. They are in `fixtures/octo-1021/`.

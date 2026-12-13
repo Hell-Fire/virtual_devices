@@ -48,7 +48,7 @@ stay in `local/e2e/`.
 | GET_REPORT or SET_REPORT of an undeclared ID stalls | assumed | hosts.md 5.4 |
 | A refused settings or names write (wrong ID, length, CRC, structure word) is acknowledged and changes nothing | assumed | open-questions b3, b4 |
 | Bulk `0x04`, `0x0C`, `0x0A` with a bad CRC or length are acknowledged and ignored | assumed | open-questions b7 |
-| Sound bars data at offsets 1, 5, 9, 13, 17 and 25 of `0x0A` | seen on the host | W, wire.md 9.3 |
+| Sound bars levels, Flash and Slider triggers, Shift trigger and level pairs in `0x0A` | seen on the host | W, wire.md 9.3 |
 | Last valid sound payload exposed in `ctl state` until restart | simulator aid | no LED output modelled |
 | Screen lighting `0x0B`: LED controller record, LED count, 90 slots of `00`, green, red, blue; no checksum | seen on the host | W, wire.md 9.5 |
 | A `0x0B` packet that is not 364 bytes, or names a record above 11 or an LED count outside 1..90, is acknowledged and ignored | assumed | wire.md 9 |

@@ -394,6 +394,15 @@ class Bulk(DeviceCase):
         device.restart()
         self.assertIsNone(device.state()["last-sound"])
 
+    def test_windows_flash_slider_and_shift_keep_all_four_bytes_each(self):
+        _, device, _ = self.make()
+        for groups, crc in (("ff000000 000000ff 0000ffe1", "7b82"),
+                            ("baffffff ffffffba ffd0ff6b", "b1b7")):
+            payload = bytes.fromhex(groups) + bytes(36)
+            packet = b"\x0a" + payload + bytes.fromhex(crc)
+            self.assertEqual(device.bulk_out(2, packet).kind, OK)
+            self.assertEqual(device.state()["last-sound"], list(payload), "W, three effects, 13 Dec 2026")
+
     def test_sound_unknown_and_bad_packets(self):
         clock, device, host = self.make()
         self.assertEqual(device.bulk_out(0x02, sealed(b"\x0a" + bytes(50))).kind, OK)

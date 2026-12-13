@@ -853,8 +853,17 @@ The 51 bytes are `0x0A`, 48 data bytes and the checksum of bytes 1..48.
 The first recording was silent (P:291-296). With sound bars on controllers
 1–5 and 7, bytes 1, 5, 9, 13, 17 and 25 changed (**seen**, W). Bytes 1 and
 5 tracked left and right volume. Byte 25 tracked combined volume.
-A four-byte slot per controller is **assumed**. The other bytes and the
-physical response are **open**. See [tones](../windows-guest.md#sound-bars-on-the-virtual-octo).
+Controller n (0..11) starts at 1 + 4n. **Seen** on controllers 0..2 with
+[three effects together](../windows-guest.md#independent-sound-inputs).
+The same stride through the last controller is **assumed**.
+
+| Effect | Bytes within each controller |
+|---|---|
+| Sound bars | Level at 0 |
+| Sound flash and slider | Triggers 0..3 in input order |
+| Sound shift | Trigger and level at 0..1, then at 2..3 |
+
+The trigger formula and physical response are **open**.
 
 ### 9.4 Device query `C8 64`
 
@@ -949,7 +958,7 @@ The simulator sends these as the dump has them.
 | names | slot 25 | 24 | `00` × 24 | role unknown |
 | save | bytes 1..8 | 8 | `00 00 00 02 00 00 00 00` | fixed |
 | query answer | 10 | 2 | `00 00` | |
-| sound `0x0A` | 1..48 except 1, 5, 9, 13, 17, 25 | 42 | zero in the tone recordings | 9.3 |
+| sound `0x0A` | 14..16, 18..24, 26..48 | 33 | zero in the tone recordings | 9.3 |
 | screen `0x0B` | 3, and byte 0 of each slot | 1, 1 × 90 | zero in every recorded packet | 9.5 |
 | query | byte 0 | 1 | `C8` | |
 
