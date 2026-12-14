@@ -78,7 +78,7 @@ class ControlServer:
         self.sim = sim
         self.path = Path(path)
         self._listener: socket.socket | None = None
-        self._identity: tuple[int, int] | None = None
+        self._bound_path: int | None = None
 
     def start(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,10 +97,13 @@ class ControlServer:
                 else:
                     raise OSError(f"another simulator listens on {self.path}")
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(self.path))
-        listener.listen(4)
-        info = os.stat(self.path)
-        self._identity = (info.st_dev, info.st_ino)
+        try:
+            listener.bind(str(self.path))
+            listener.listen(4)
+            self._bound_path = os.open(self.path, os.O_PATH | os.O_NOFOLLOW)
+        except OSError:
+            listener.close()
+            raise
         self._listener = listener
         threading.Thread(target=self._accept, args=(listener,), name="control", daemon=True).start()
 
@@ -112,12 +115,14 @@ class ControlServer:
             except OSError:
                 pass
             listener.close()
+            bound, self._bound_path = self._bound_path, None
             try:
-                info = os.stat(self.path)
+                if os.path.samestat(os.fstat(bound), self.path.lstat()):
+                    self.path.unlink(missing_ok=True)
             except FileNotFoundError:
-                return
-            if (info.st_dev, info.st_ino) == self._identity:
-                self.path.unlink(missing_ok=True)
+                pass
+            finally:
+                os.close(bound)
 
     def _accept(self, listener: socket.socket) -> None:
         while True:
