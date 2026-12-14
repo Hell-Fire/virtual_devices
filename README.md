@@ -1,43 +1,57 @@
-<div align="center">
+# virtual_devices
 
-# virtual_OCTO
+Test [Coldplate](https://github.com/sknowledge1/Coldplate) with one virtual Aqua Computer
+device or a whole cooling loop. Mix models, add a second controller, interrupt a save
+or reconnect one device while the others keep running.
 
-**A software Aqua Computer OCTO fan controller, for testing without the real one.**
+![Illustration of all 20 virtual device profiles, in the order listed below](docs/devices.png)
 
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue)](LICENSE)
-![Python: 3.11+](https://img.shields.io/badge/python-3.11%2B-informational)
-![Dependencies: none (stdlib)](https://img.shields.io/badge/dependencies-none%20(stdlib)-success)
+| Row | Left to right |
+|---|---|
+| Controllers | OCTO, QUADRO, farbwerk USB, farbwerk 360, poweradjust 3 |
+| Pumps and monitoring | D5 NEXT, aquastream ULTIMATE, aquastream XT, LEAKSHIELD, AMPINEL |
+| Sensors and displays | high flow NEXT, high flow USB, mps flow 100, VISION, tubemeter |
+| Controllers and radiators | aquaero 4, aquaero 5, aquaero 6, aquaduct II/III, aquaduct IV/V |
 
-<a href="https://shop.aquacomputer.de/Monitoring-and-Controlling/QUADRO-and-OCTO/OCTO-fan-controller-for-PWM-fans::3832.html"><img src="https://shop.aquacomputer.de/images/product_images/info_images/53286.jpg" alt="The Aqua Computer OCTO: a black board with eight fan headers, four temperature sensor pins, flow, aquabus, RGBpx and USB connectors" width="420"></a>
+The artwork is an illustration. The [OCTO model](docs/fidelity.md) uses recorded USB
+data from firmware 1021 and a simulated cooling loop. Fourteen other profiles
+produce synthetic readings. VISION, tubemeter, aquaero 4 and the two aquaduct
+profiles support identification only. See [models and limits](docs/models.md)
+for the settings and commands each model accepts.
 
-<sub>The real OCTO. Photo: Aqua Computer GmbH &amp; Co. KG, from their shop page.</sub>
+**Serve devices only to a virtual machine.** Keep real USB hardware out of the guest.
+Never attach a simulator to the host. Read [Safety](docs/safety.md) first.
 
-</div>
+## Start a lab
 
-virtual_OCTO simulates the OCTO (USB `0c70:f011`, firmware 1021) in software.
-A VM sees the same descriptors and reports, byte for byte, and the same control behaviour.
-Coldplate needs an OCTO to test against, and the real one drives a pump.
-
-**It belongs with [Coldplate](https://github.com/sknowledge1/Coldplate),** independent Linux fan and pump control for compatible Aqua Computer hardware.
-
-**Safety:** serve it only to a VM, never to the host's own USB. See [Safety](docs/safety.md).
-
-## Quick start
+Use Python 3.11 or newer on Linux. The simulator uses the standard library.
 
 ```sh
-python3 -m virtual_octo serve --usbredir 4000 --control local/octo.sock --state local/octo-flash.json
-python3 -m virtual_octo ctl --control local/octo.sock state   # in a second terminal
-python3 -m unittest
+python3 -m virtual_devices list
+python3 -m virtual_devices serve octo quadro quadro:1028 d5next --usbredir 4000
 ```
 
-## Documentation
+Connect the guest to ports 4000 through 4003. Each device has its own serial,
+saved settings and control socket. In another terminal, unplug just the first
+QUADRO or fail its next settings write.
 
-- [All documentation](docs/README.md)
-- [Getting started](docs/getting-started.md) and [control and faults](docs/control.md)
-- [A Linux guest](docs/linux-guest.md) and [a Windows guest](docs/windows-guest.md)
-- [Fidelity](docs/fidelity.md): each behaviour and its evidence
-- [Contributing](CONTRIBUTING.md)
+```sh
+python3 -m virtual_devices ctl local/lab/02-quadro.sock state
+python3 -m virtual_devices ctl local/lab/02-quadro.sock disconnect
+python3 -m virtual_devices ctl local/lab/02-quadro.sock fault stall targets=write-settings count=1
+```
 
-## Licence
+See [running a lab](docs/lab.md) for QEMU, USB/IP, faults and persistence.
+The [original OCTO commands](docs/getting-started.md) still work.
+Each model lives under [devices/](devices/).
 
-GPL-3.0, see [LICENSE](LICENSE). Not affiliated with or endorsed by Aqua Computer.
+## Verify a change
+
+- Run `python3 -m unittest` for the offline suite.
+- Run `python3 -m virtual_devices verify ../Coldplate` against a checkout with device definitions.
+- [Check the devices in Fedora](docs/lab.md#check-a-disposable-linux-guest) or
+  [compare Windows and Coldplate edits](vm/comparison/README.md) from isolated guests.
+- [All documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [GPL-3.0](LICENSE)
+
+Coldplate is independent Linux fan and pump control for compatible Aqua Computer hardware.
+Neither project is affiliated with or endorsed by Aqua Computer.

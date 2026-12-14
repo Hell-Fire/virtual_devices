@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from .clock import Clock, Timer
 from .descriptors import BABBLE, DROP, ERROR, HANG, OK, STALL, Reply
-from .device import Device
+from devices.octo.device import Device
 
 CAP_BULK_STREAMS = 1 << 0
 CAP_CONNECT_DEVICE_VERSION = 1 << 1

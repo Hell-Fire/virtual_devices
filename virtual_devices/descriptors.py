@@ -1,7 +1,7 @@
 import struct
 from dataclasses import dataclass, field
 
-from . import fixture
+from devices.octo import fixture
 
 OK, STALL, ERROR, BABBLE, HANG, DROP = "ok", "stall", "error", "babble", "hang", "drop"
 
@@ -75,6 +75,7 @@ DONE = Reply(OK)
 
 
 class Descriptors:
+    hid_interface = HID_INTERFACE
     device: bytes
     configuration: bytes
     hid: bytes
@@ -124,7 +125,7 @@ class Descriptors:
         if kind == 0x00:
             reply = self._standard(setup, usb)
         elif kind == 0x20:
-            if setup.request_type & 0x1F != 0x01 or setup.index != HID_INTERFACE or not usb.configuration:
+            if setup.request_type & 0x1F != 0x01 or setup.index != self.hid_interface or not usb.configuration:
                 return STALLED
             if (setup.request_type, setup.request) in ((0xA1, HID_GET_REPORT), (0x21, HID_SET_REPORT)):
                 return None
@@ -157,7 +158,7 @@ class Descriptors:
         return {DEVICE: self.device, CONFIGURATION: self.configuration, BOS: self.bos}.get(kind)
 
     def _get_class_descriptor(self, setup: Setup, usb: UsbState) -> bytes | None:
-        if setup.index != HID_INTERFACE or setup.value & 0xFF:
+        if setup.index != self.hid_interface or setup.value & 0xFF:
             return None
         return {HID: self.hid, HID_REPORT: self.report}.get(setup.value >> 8)
 

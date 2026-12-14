@@ -8,7 +8,7 @@ from queue import Queue
 
 from .clock import Clock
 from .descriptors import BABBLE, DROP, ERROR, HANG, STALL, Reply
-from .device import Device
+from devices.octo.device import Device
 
 BUSID, BUSNUM, DEVNUM, USBIP_VERSION = "99-1", 99, 1, 0x0111
 OP_REQ_DEVLIST, OP_REP_DEVLIST = 0x8005, 0x0005

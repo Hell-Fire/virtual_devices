@@ -1,5 +1,7 @@
 # Fidelity
 
+See [models and limits](models.md) for the synthetic devices.
+
 This page lists each behaviour the virtual OCTO reproduces, with its evidence and where the specs give it.
 It is for anyone who needs to know how far a result on the simulator holds for a real OCTO.
 

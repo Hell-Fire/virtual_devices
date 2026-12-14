@@ -1,0 +1,79 @@
+# Device models
+
+These profiles let a guest exercise discovery, report parsing, controls and read-back.
+Only the [OCTO](fidelity.md) has a measured fan and coolant model.
+Keep the simulator [inside a VM](safety.md).
+
+## Evidence
+
+The linked Coldplate protocol notes give the sources for each layout.
+**Reported** means a published layout or sample. **Seen** means observed on a unit.
+**Decoded** identifies fields inferred from traffic. All other values and responses
+here are **assumed**. The tests generate synthetic reports from these layouts.
+They contain no device captures.
+
+Lengths count the report ID. Firmware numbers select the reported version.
+A different number alone does not reproduce a firmware revision.
+
+| Profile | Default firmware | Status bytes | Evidence and scope |
+|---|---:|---:|---|
+| [quadro](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/quadro-protocol.md) | 1034 | 220 | **Seen** layout. 1028 uses the **reported** 188-byte layout. Four outputs, physical and software temperatures, flow and names. |
+| [d5next](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/d5next-protocol.md) | 1019 | 158 | **Reported** fan and pump blocks, coolant temperature and supply readings. Flow scales with pump speed. |
+| [aquastream](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/aquastream-protocol.md) | 1011 | 104 | **Reported** ULTIMATE pump, fan, temperature, pressure and flow readings. |
+| [aquastream_xt](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/aquastream-xt-protocol.md) | 1017 | 66 | **Reported** pump and fan periods. Manual power changes fan speed, voltage and the stopped flag. |
+| [aquaero5 and aquaero6](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/aquaero-protocol.md) | 2104 | 903 | **Seen** structure 1200. Versions below 2100 use 871 bytes as on 2009. Hardware words 5600 and 6000 distinguish the models. |
+| [highflow](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/highflow-protocol.md) | 1017 | 164 | **Decoded** NEXT fields. Counters advance at a nominal 120 l/h. Water quality uses the configured conductivity endpoints. |
+| [highflow_usb and mps](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/highflow-usb-protocol.md) | 1012 | 50 | **Reported** common layout. The product names distinguish high flow USB and mps flow 100. |
+| [farbwerk360](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/farbwerk360-protocol.md) | 1025 | 182 | **Reported** temperature inputs and settings. Starts with one single-colour controller on each strip. |
+| [farbwerk_usb](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/farbwerk-usb-protocol.md) | 1009 | 140 | **Reported** structure 4, three connected inputs and four RGB outputs. |
+| [ampinel](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/ampinel-protocol.md) | — | 544 | **Reported** six channel currents, voltage, power and hotspot. No known firmware field. |
+| [leakshield](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/leakshield-protocol.md) | 1018 | 820 | **Reported** pressure, temperature, volume and feed fields. Firmware offset and version are **assumed**. |
+| [poweradjust3](https://github.com/sknowledge1/Coldplate/blob/main/docs/devices/poweradjust3-protocol.md) | 1010 | 49 | **Reported** speed, temperatures, voltage, current and flow. |
+
+The [Coldplate product list](https://github.com/sknowledge1/Coldplate/blob/main/crates/coldplate-proto/src/devices.rs)
+also identifies aquaero4, aquaduct_ii_iii, aquaduct_iv_v, tubemeter and vision.
+Their protocols are **open**. These profiles supply a USB identity only.
+
+## Transfers
+
+aquastream XT, high flow USB, mps and poweradjust 3 use feature reads for status.
+Each carries one little-endian serial word. The second USB word stays zero.
+Other models with readings use input report 1 and two big-endian serial words.
+The [Linux driver](https://github.com/torvalds/linux/blob/master/drivers/hwmon/aquacomputer_d5next.c)
+places those words at byte 7 on aquaero and byte 3 on the other models.
+
+| Models | Feature reports in bytes | Save request |
+|---|---|---|
+| QUADRO | Settings 961, names 1013 | Feature 2 |
+| D5 NEXT | Settings 809 | Feature 2 |
+| high flow NEXT | Settings 682, names 773 | Output 2 |
+| farbwerk 360 | Settings 1666 | Output 2 |
+| aquastream XT | Settings 52 | Feature 2, four bytes |
+| aquaero 5 and 6 | Settings 2707 | Volatile edits only |
+
+Synthetic writes must match the model’s report ID, two header bytes and length.
+The first four rows use settings ID 3 and names ID 8 where present.
+CRC-16/USB excludes the ID and the two checksum bytes.
+XT uses ID 6 and aquaero uses ID 11, both without a checksum.
+XT persistence after its secondary request is **assumed**.
+The aquaero command descriptor is present for discovery.
+The simulator does not execute that command.
+
+QUADRO accepts 67-byte software sensor packets. LEAKSHIELD accepts 51-byte
+pump and flow packets. Both use bulk OUT endpoint 2. Only the LEAKSHIELD
+checksum includes the ID. Values last until replaced or power is cut.
+Real expiry times and unit handling remain **open**.
+
+## Model limits
+
+A repeatable 24-second cycle varies the readings. Fan and pump speeds
+respond immediately to power. The response is linear. QUADRO and D5 NEXT
+apply configured limits and fallback power. QUADRO can follow another fan.
+Aquaero shares presets across assigned outputs and scales them to each range.
+All three use linear interpolation for curves and a proportional estimate
+for temperature targets. Startup behaviour, full PID control, hysteresis,
+alarms and physical inertia remain **open**.
+
+Temperature offsets affect readings. Other settings can round-trip without
+a visible effect, including lighting, display and calibration fields.
+The profiles make no prediction about physical safety or durability.
