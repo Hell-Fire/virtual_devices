@@ -1,17 +1,16 @@
 # Rules for coding agents
 
-virtual_OCTO simulates an Aqua Computer OCTO (USB `0c70:f011`) in
-software. Linux programs and the Windows software in a VM talk to it as to
-the real device. It belongs with Coldplate, independent Linux fan and pump
+virtual_devices simulates Aqua Computer hardware. Each model lives in
+its own folder under `devices/`. It belongs with Coldplate, independent Linux fan and pump
 control for compatible Aqua Computer hardware.
 
 ## The simulator never meets the real device
 
-- Serve the virtual OCTO only to a VM: over QEMU's usbredir, or over
+- Serve virtual devices only to a VM: over QEMU's usbredir, or over
   USB/IP attached inside the guest. Never attach it to the host's own
   USB. A Coldplate service on the host may drive a real OCTO; it could take
   the virtual one instead, and the pump would lose its software sensors.
-- Never pass the real OCTO into a VM that also has the virtual one.
+- Never pass real devices into a VM that also has virtual ones.
 - Stop only a process you started, never one found by its name.
 
 ## The real OCTO
@@ -32,7 +31,7 @@ Reading is always allowed: status reports, settings reads, passive capture.
 
 - Every behaviour carries its source, marked as in Coldplate's protocol
   notes: **seen**, **measured**, **reported**, **decoded**, **assumed**,
-  **open**. `docs/fidelity.md` lists them.
+  **open**. `docs/fidelity.md` and `docs/models.md` list them.
 - What was never measured on the real device is modelled, and says so.
 - A test that holds bytes says where they were recorded.
 

@@ -1,6 +1,6 @@
 # Design
 
-This page describes how virtual_OCTO is built: where each behaviour lives in the code and how the parts call each other.
+This page describes how virtual_devices is built: where each behaviour lives in the code and how the parts call each other.
 It is for contributors who change the simulator.
 
 The specs in [`docs/spec/`](spec/) say what the OCTO does.
@@ -22,19 +22,26 @@ Coldplate's earlier fake OCTO, [audited in the specs](spec/existing-fake.md), is
 ## Layout
 
 ```text
-virtual_octo/
-  __init__.py     FIXTURES, fixture(), SERIAL
+virtual_devices/
+  __main__.py     list, serve, ctl, verify
+  lab.py          ports, control sockets and lifetime for a set of devices
+  models.py       synthetic descriptors, report routing and storage
+  contracts.py    independent checks against Coldplate definitions
   clock.py        Clock, ManualClock, RealClock, Timer
   descriptors.py  Setup, Reply, UsbState, Descriptors: every EP0 answer but HID reports
+  usbip.py        UsbipServer
+  usbredir.py     UsbredirServer, Reader, encode
+  control.py      Simulator, handle, ControlServer, control, parse_words
+devices/<key>/   one model per folder
+devices/octo/
+  __init__.py     FIXTURES, fixture(), SERIAL
   reports.py      CRC, report and packet layouts, Settings, Status
   memory.py       Flash, Rules, Memory: RAM and flash, save, counters, profile
   firmware.py     Override, Drive, TargetController, SoftwareSensors, Firmware
   plant.py        Header, FanReading, Readings, Plant: fans, pump, water, flow, supply
   device.py       Options, Faults, Listener, Device: the USB-level facade
-  usbip.py        UsbipServer
-  usbredir.py     UsbredirServer, Reader, encode
-  control.py      Simulator, handle, ControlServer, control, parse_words
-  __main__.py     the command line: serve, ctl
+  __main__.py     original OCTO command line
+virtual_octo/     compatibility imports and entry point
 tests/test_*.py   python3 -m unittest
 ```
 

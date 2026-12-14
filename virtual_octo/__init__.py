@@ -1,8 +1,7 @@
-from pathlib import Path
+import sys
 
-FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "octo-1021"
-SERIAL = "10000-00001"
+from devices.octo import FIXTURES, SERIAL, device, firmware, fixture, memory, plant, reports
+from virtual_devices import clock, control, descriptors, usbip, usbredir
 
-
-def fixture(name: str) -> bytes:
-    return (FIXTURES / name).read_bytes()
+for module in (device, firmware, memory, plant, reports, clock, control, descriptors, usbip, usbredir):
+    sys.modules[f"{__name__}.{module.__name__.split('.')[-1]}"] = module

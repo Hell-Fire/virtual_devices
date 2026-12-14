@@ -1,6 +1,12 @@
 # Documentation
 
-This page lists every document in virtual_OCTO and what you find in each.
+This page lists every document in virtual_devices and what you find in each.
+
+## Device lab
+
+- [Run multiple devices](lab.md)
+- [Models and limits](models.md)
+- [Compare guest edits](../vm/comparison/README.md)
 
 ## Using it
 

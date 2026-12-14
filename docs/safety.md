@@ -1,6 +1,6 @@
 # Safety
 
-This page lists the rules that keep the virtual OCTO away from a real one, and a real OCTO safe while you test.
+These rules cover every virtual device. The OCTO is one example.
 
 ## Why it matters
 
@@ -11,9 +11,9 @@ The real OCTO would then lose the software sensors the service feeds it, and a p
 
 ## The simulator never meets the real device
 
-- Serve the virtual OCTO only to a VM: over QEMU's usbredir, or over USB/IP attached inside the guest.
+- Serve virtual devices only to a VM: over QEMU's usbredir, or over USB/IP attached inside the guest.
 - Never `usbip attach` it on the computer that runs the simulator.
-- Never pass the real OCTO into a VM that also has the virtual one.
+- Never pass a real device into a VM that also has a virtual one.
 - Every server binds 127.0.0.1. A QEMU guest with user networking reaches it as 10.0.2.2.
 - Stop only a process you started, by its PID. Never stop one found by its name.
 
@@ -39,6 +39,6 @@ Run it against the virtual OCTO in a guest first ([against the virtual OCTO](../
 
 ## Serial numbers
 
-The virtual OCTO's serial number is `10000-00001`.
+The standalone OCTO's default serial number is `10000-00001`.
 `fixtures/octo-1021/` is a real dump with the serial replaced.
 Bench results and baselines hold the real device's serial. They go to `local/bench/`, which git ignores.

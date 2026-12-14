@@ -2,6 +2,10 @@
 
 This page shows how to run the tests and check the simulator against recordings of the real OCTO.
 
+See [the lab](lab.md) for the catalogue check against Coldplate and the
+disposable Linux guest. The [comparison tests](../vm/comparison/README.md)
+also run offline with synthetic captures.
+
 ## Unit and integration tests
 
 ```sh

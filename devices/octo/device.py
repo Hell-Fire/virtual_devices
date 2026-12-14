@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Protocol, Sequence
 
 from . import SERIAL, fixture
-from .clock import Clock
-from .descriptors import BABBLE, DROP, ERROR, HANG, OK, STALL, Descriptors, Reply, Setup, UsbState
+from virtual_devices.clock import Clock
+from virtual_devices.descriptors import BABBLE, DROP, ERROR, HANG, OK, STALL, Descriptors, Reply, Setup, UsbState
 from .firmware import Firmware, Override
 from .memory import Flash, Memory, Rules
 from .plant import Plant, sensor1_word
@@ -167,19 +167,17 @@ def delay_of(fault: dict | None) -> int:
 
 
 class Device:
+    reads = FEATURE_READS
+    writes = REPORT_WRITES
+
     def __init__(self, clock: Clock, options: Options | None = None):
         self.options = options or Options()
         serial_halves(self.options.serial)
         self.lock = threading.RLock()
         self.clock = clock
-        self.descriptors = Descriptors(self.options.serial)
+        self.descriptors = self._descriptors()
         self.usb = UsbState()
-        path = self.options.state_path
-        if path is not None and Path(path).exists():
-            flash = Flash.load(Path(path))
-        else:
-            flash = Flash.from_dump(self.options.settings, self.options.names)
-        self.memory = Memory(flash, self.options.rules, None if path is None else Path(path))
+        self.memory = self._memory()
         self.firmware = Firmware()
         self.plant = Plant(self.options.seed)
         self.counters: dict[str, int] = {}
@@ -210,6 +208,17 @@ class Device:
         self._close_pairs = 0
         self.owner: object | None = None
         self.power_on()
+
+    def _descriptors(self):
+        return Descriptors(self.options.serial)
+
+    def _memory(self):
+        path = self.options.state_path
+        if path is not None and Path(path).exists():
+            flash = Flash.load(Path(path))
+        else:
+            flash = Flash.from_dump(self.options.settings, self.options.names)
+        return Memory(flash, self.options.rules, None if path is None else Path(path))
 
     @property
     def now_ms(self) -> int:
@@ -278,7 +287,7 @@ class Device:
             if self.powered or self.closed:
                 return
             self._now = self.clock.now_ms()
-            self.usb = UsbState()
+            self.usb = UsbState(alt={n: 0 for n, *_ in self.descriptors.interfaces()})
             self._clear_buffers()
             self._last_report = None
             self._last_bulk_ms = None
@@ -354,15 +363,18 @@ class Device:
             if not self.powered:
                 return
             self._now += TICK_MS
-            readings = self.plant.readings()
-            self._sensor1_word = sensor1_word(readings.temperatures[0])
-            drives = self.firmware.tick(self.memory.parsed, readings, self._now)
-            self.plant.step(TICK_MS, [drive.output for drive in drives], [drive.boosting for drive in drives])
-            self.memory.tick(self._now)
+            self._advance()
             if self._now >= self._next_report_ms:
                 self._next_report_ms += max(TICK_MS, self.options.status_period_ms)
                 self._send_status()
             self._schedule_report()
+
+    def _advance(self):
+        readings = self.plant.readings()
+        self._sensor1_word = sensor1_word(readings.temperatures[0])
+        drives = self.firmware.tick(self.memory.parsed, readings, self._now)
+        self.plant.step(TICK_MS, [drive.output for drive in drives], [drive.boosting for drive in drives])
+        self.memory.tick(self._now)
 
     def status_report(self, serial: tuple[int, int] | None = None, firmware: int | None = None) -> bytes:
         with self.lock:
@@ -401,7 +413,7 @@ class Device:
         firmware = self.faults.take("firmware")
         report = self.status_report(serial, None if firmware is None else self._firmware_number(firmware))
         if self.faults.take("garbage", "status"):
-            report = b"\x01" + self._garbage(len(report) - 1)
+            report = report[:1] + self._garbage(len(report) - 1)
         fault = self.faults.take("short", "status") or self.faults.take("long", "status")
         if fault:
             length = int(fault["value"])
@@ -613,7 +625,7 @@ class Device:
     def _report_request(self, request: Setup, data: bytes) -> Reply:
         report_type, report_id = request.value >> 8, request.value & 0xFF
         reading = request.request_type == 0xA1
-        target = (FEATURE_READS if reading else REPORT_WRITES).get((report_type, report_id))
+        target = (self.reads if reading else self.writes).get((report_type, report_id))
         wedged = self._wedged(target)
         if wedged is not None:
             return wedged
@@ -669,6 +681,9 @@ class Device:
         if accepted_settings:
             self._settings_done_ms = self.clock.now_ms() + reply.delay_ms
         return reply
+
+    def set_environment(self, changes):
+        return self.plant.set_environment(changes)
 
     def _apply_write(self, target: str, data: bytes) -> bool:
         if target == "write-settings":

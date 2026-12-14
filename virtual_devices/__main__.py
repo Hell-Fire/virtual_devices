@@ -1,0 +1,61 @@
+import argparse
+import json
+import signal
+import sys
+import threading
+from pathlib import Path
+
+from .control import control, parse_words
+from .lab import lab
+from .models import CATALOG, profile
+
+
+def parser():
+    cli = argparse.ArgumentParser(prog="python3 -m virtual_devices",
+                                  description="Serve virtual Aqua Computer devices only to isolated VMs.")
+    commands = cli.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="list device keys, USB IDs and report support")
+    serve = commands.add_parser("serve", help="run one or more devices on loopback")
+    serve.add_argument("models", nargs="+", metavar="MODEL[:VERSION]", help="repeat a model to get another serial")
+    serve.add_argument("--directory", type=Path, default=Path("local/lab"), help="state, sockets and ready.json")
+    serve.add_argument("--usbredir", type=int, help="first usbredir port, 0 picks free ports (default)")
+    serve.add_argument("--usbip", type=int, help="first guest USB/IP port, 0 picks free ports")
+    ctl = commands.add_parser("ctl", help="control a device by its socket")
+    ctl.add_argument("socket")
+    ctl.add_argument("words", nargs="+")
+    verify = commands.add_parser("verify", help="check the simulator against a Coldplate source tree")
+    verify.add_argument("coldplate", type=Path)
+    return cli
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "list":
+            for key in CATALOG:
+                model = profile(key)
+                reports = [name for name in ("status", "settings", "names", "save") if model.get(name)]
+                print(f"{key:18} 0c70:{model['pid']:04x}  {model['name']:24} {', '.join(reports) or 'identity only'}")
+        elif args.command == "verify":
+            from .contracts import verify
+            print(verify(args.coldplate))
+        elif args.command == "ctl":
+            reply = control(args.socket, parse_words(args.words))
+            print(json.dumps(reply, indent=2))
+            return 0 if reply["ok"] else 1
+        else:
+            stop = threading.Event()
+            for name in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(name, lambda *_: stop.set())
+            redir = 0 if args.usbredir is None and args.usbip is None else args.usbredir
+            with lab(args.directory, args.models, redir, args.usbip, stop) as records:
+                print(json.dumps(records), flush=True)
+                stop.wait()
+        return 0
+    except (OSError, ValueError) as error:
+        print(f"virtual_devices: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

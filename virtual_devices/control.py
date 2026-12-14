@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Protocol, Sequence
 
 from .clock import Clock
-from .device import Device
+from devices.octo.device import Device
 
 class Transport(Protocol):
     name: str
@@ -59,7 +59,7 @@ def handle(sim: Simulator, request: dict) -> dict:
     if cmd == "env":
         changes = {key: value for key, value in request.items() if key != "cmd"}
         with device.lock:
-            return {"environment": device.plant.set_environment(changes)}
+            return {"environment": device.set_environment(changes)}
     if cmd == "restart":
         device.restart(int(request.get("off_ms", 0)))
         return {"starts": device.memory.starts()}

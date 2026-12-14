@@ -1,6 +1,6 @@
 # Contributing
 
-This page says how to send a change to virtual_OCTO.
+This page says how to send a change to virtual_devices.
 
 Read [Safety](docs/safety.md) first. Its rules hold for every change and every test run.
 
