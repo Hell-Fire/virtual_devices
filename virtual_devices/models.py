@@ -88,6 +88,11 @@ class ModelDescriptors(Descriptors):
         parts = [bytearray(header)]
         if self.hid_interface == 1:
             parts.extend((association, bulk, bulk_in, bulk_out))
+        else:
+            self.device = self.device[:2] + bytes.fromhex("00 02 00 00 00") + self.device[7:]
+            self.bos = None
+            self.strings.pop(0xEE)
+            self.vendor.clear()
         auxiliary = model.get("auxiliary", {})
         first = 1 if self.hid_interface == 1 else 0
         for number in range(first, max([self.hid_interface, *auxiliary]) + 1):

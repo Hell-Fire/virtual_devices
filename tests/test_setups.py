@@ -60,6 +60,8 @@ class ReportedSetups(unittest.TestCase):
     def test_vision_is_inventory_only_on_interface_zero(self):
         dev = self.device("vision", "vision-loop")
         self.assertEqual([e[3] for e in dev.descriptors.endpoints()], [0, 1, 2])
+        self.assertEqual(dev.control(struct.pack("<BBHHH", 0x80, 6, 0x0F00, 0, 255)).kind, STALL)
+        self.assertEqual(dev.control(struct.pack("<BBHHH", 0x80, 6, 0x03EE, 0, 255)).kind, STALL)
         for number, size in enumerate((272, 9, 3)):
             reply = dev.control(struct.pack("<BBHHH", 0x81, 6, 0x2200, number, 512))
             self.assertEqual(reply.kind, OK)

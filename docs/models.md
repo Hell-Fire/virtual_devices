@@ -65,7 +65,8 @@ The simulator uses made-up serial numbers. It contains no owner captures.
 
 Only the HID sizes were reported. The exact descriptors and endpoint
 numbers are **assumed**. Auxiliary interfaces without known reports use
-idle USB endpoints. A listed report can still stall on a read or write.
+idle USB endpoints. Models without a bulk interface omit the OCTO’s
+WinUSB binding on interface 0. A listed report can still stall on a read or write.
 The QUADRO descriptor lists output 2. The standalone model still accepts
 the feature save used by Coldplate.
 
