@@ -56,6 +56,7 @@ Contents:
 | S | `Coldplate/crates/coldplate-proto/src/octo/setting.rs` and `bulk.rs`, line numbers |
 | X | `fixtures/octo-1021/` in this repository: `input-01.bin` (status), `feature-03.bin` (settings), `probe.txt` |
 | R | bench runs on the real OCTO, 12 Dec 2026, firmware 1021, output 8 only; cited by test, as R:b1. Reports in `local/bench/` (not published) |
+| R:e | runs of 22 Dec 2026 on outputs 1 to 7 of the same OCTO, through the Coldplate service, settings restored byte for byte. Samples in `fixtures/golden/attached-1021.json` |
 | W | [windows-guest.md](../windows-guest.md): the Windows software in a Windows guest, against the simulator |
 
 The model in F matched all but about one in a hundred status reports of
@@ -379,6 +380,7 @@ P:571; contradicted here).
 | A power too low to keep the fan turning brings it back | measured (B:143-144) |
 | Header without speed signal: output stays at 100 % | measured (B:149); quadroctl reports the same on a QUADRO |
 | Fan 1 asked 3 %: full power, then stopped at 3 %; its speed reading held about 3 s; boost again. Cycle about 6 s while 3 % is asked | measured (B:150) |
+| Fans 1 to 6: full power goes on for 2 s after the first speed reading. Flag `0x08` clears at that reading | measured (R:e5) |
 | Fan 1 from standstill started only at 10 % and stopped at 5 %; without boost 8 % left it standing | measured (B:151) |
 | Fan 1's current: stalled 7 mA, during a boost 72 to 90 mA | measured (B:152) |
 | Flags `0x0C` with boost on and the fan standing still | seen (P:71) |
@@ -411,11 +413,15 @@ fan model. Known points:
 | Torque = power / (rpm × 2π / 60), 0.01 Ncm, floored; 0 at 0 rpm | seen (P:70); X: 15 cW at 558 rpm gives 25. Not from the reported words alone: `status-01` fan 1 reads 14 cW at 478 rpm and torque 28, where the words give 27.97. The device works from finer readings; P:70 matched 154,285 of 155,904 readings (decoded) |
 | Limits: 100 W all fans, 25 W per output | reported by the maker's product page (P:66) |
 | X reference: fans 1 to 6 at 32.87 %: 558, 484, 486, 476, 487, 480 rpm; 13, 3, 3, 4, 4, 3 mA. Fan 7 (pump) at 33.23 %: 929 rpm, 0 mA | seen (X) |
-| Why the pump output reads 0 mA | open (presumably powered elsewhere) |
+| The pump output reads 0 mA: the D5 has its own supply | measured (R:e1, R:e2) |
 | Fan 1 starts at 10 %, stops at 5 % | measured (B:151) |
+| Fans 1 to 6 start at 10 %, not at 9 %; they turn at 6 % and stop at 5 % | measured (R:e1 to R:e3) |
+| The D5 on output 7 reads about 800 rpm from 1 to 30 % and 4813 rpm at 100 %. At 0 % it runs at full speed | measured (R:e1, R:e2) |
+| The speed word changes about once a second. A change above 100 rpm shows at once, a smaller one closes by 1/32 a second, in steps of about 2 rpm | measured, rule fitted (R:e1 to R:e4) |
 
-Demo fan model (assumed, D:256-303, 856-910), usable as the simulator's
-default:
+Demo fan model (assumed, D:256-303, 856-910). The simulator's generic
+headers follow parts of it. Its default headers are the measured hardware
+([fidelity.md](../fidelity.md#fans-pump-and-water-plantpy)):
 
 | Part | Rule |
 |---|---|

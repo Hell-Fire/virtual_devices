@@ -90,6 +90,17 @@ class HardwareRecording(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CRC"):
             replay.compare_fans(recording)
 
+    def test_the_attached_fans_and_pump_follow_the_recording(self):
+        result = replay.compare_attached(json.loads(replay.ATTACHED.read_text()))
+        self.assertEqual(result["reports"], 1916)
+        self.assertEqual(result["differences"], [], "R:e1 to R:e5, firmware 1021, 22 Dec 2026")
+        runs = result["attached_runs"]
+        self.assertLess(max(runs["settled"]["settled_mae"]), 15)
+        for name in ("steps", "rising", "falling"):
+            self.assertLess(max(runs[name]["settled_mae"]), 30, name)
+            self.assertLess(max(runs[name]["settled_max"]), 120, name)
+            self.assertLess(max(runs[name]["ma_mae"]), 2, name)
+
     def test_curve_transition_allowance_expires_after_one_report(self):
         recording = json.loads(replay.TIMING.read_text())
         result = replay.compare_timing(recording)

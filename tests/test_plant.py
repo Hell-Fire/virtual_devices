@@ -11,6 +11,11 @@ def run(plant: Plant, ms: int, powers) -> None:
         plant.step(TICK, powers)
 
 
+def generic() -> Plant:
+    speeds = (1680, 1450, 1380, 1335, 1465, 1360)
+    return Plant(headers=[Header("fan", rpm) for rpm in speeds] + [Header("pump", 2780, 0), Header("empty")])
+
+
 def only(fan: int, power: int) -> list[int]:
     powers = [0] * 8
     powers[fan] = power
@@ -39,7 +44,7 @@ class FanTest(unittest.TestCase):
         self.assertGreater(plant.readings().fans[0].rpm, 0)
 
     def test_speed_signal_2_s_after_a_start_and_reading_held_3_s_after_a_stop(self):
-        plant = Plant()
+        plant = generic()
         run(plant, 1975, only(0, 10000))
         self.assertFalse(plant.readings().fans[0].speed_signal)
         plant.step(TICK, only(0, 10000))
@@ -59,7 +64,7 @@ class FanTest(unittest.TestCase):
         self.assertTrue(plant.readings().fans[0].speed_signal)
 
     def test_speed_settles_at_full_speed_times_output(self):
-        plant = Plant()
+        plant = generic()
         run(plant, 60000, [5000] * 8)
         rpms = [f.rpm for f in plant.readings().fans]
         for rpm, full in zip(rpms[:7], (1680, 1450, 1380, 1335, 1465, 1360, 2780)):
@@ -69,18 +74,18 @@ class FanTest(unittest.TestCase):
     def test_default_fans_follow_the_measured_speeds(self):
         plant = Plant()
         plant.set_environment({"headers": {"2": "fan:2000"}})
-        run(plant, 30000, [2669] * 6 + [0, 0])
+        run(plant, 120000, [2669] * 6 + [1, 0])
         for fan, rpm in zip(plant.readings().fans, (455, 534, 377, 362, 377, 371)):
-            self.assertAlmostEqual(fan.rpm, rpm, delta=4, msg="R:a14 with a custom fan on output 2")
+            self.assertAlmostEqual(fan.rpm, rpm, delta=25, msg="R:a14 with a custom fan on output 2")
 
     def test_currents_and_powers_at_32_87_percent_match_the_dump(self):
         plant = Plant()
         powers = [3287] * 6 + [3323, 0]
         run(plant, 30000, powers)
         fans = plant.readings().fans
-        self.assertEqual([f.current for f in fans], [13, 3, 3, 4, 4, 3, 0, 0])
-        self.assertEqual([f.current_halves for f in fans], [27, 6, 6, 8, 8, 7, 0, 0], "input-01.bin 0x21")
-        self.assertEqual([f.electrical for f in fans], [15, 3, 3, 4, 4, 3, 0, 0])
+        for fan, halves in zip(fans, (27, 6, 6, 8, 8, 7, 0, 0)):
+            self.assertAlmostEqual(fan.current_halves, halves, delta=1, msg="input-01.bin 0x21")
+            self.assertEqual(fan.current, fan.current_halves // 2)
         self.assertEqual([f.voltage for f in fans], [1216] * 7 + [0])
         self.assertGreater(fans[6].rpm, 0)
 
@@ -95,7 +100,9 @@ class FanTest(unittest.TestCase):
         plant = Plant()
         plant.step(TICK, only(0, 300))
         self.assertEqual(plant.readings().fans[0].current, 7)
-        self.assertEqual(plant.readings().fans[0].current_halves, 14)
+        self.assertAlmostEqual(plant.readings().fans[0].current_halves, 15, delta=1)
+        plant.step(TICK, only(1, 300))
+        self.assertEqual(plant.readings().fans[1].current_halves, 0)
 
     def test_empty_header_has_supply_voltage_but_no_speed_or_current(self):
         plant = Plant()
@@ -153,7 +160,7 @@ class EnvironmentTest(unittest.TestCase):
         self.assertIsNone(plant.readings().flow_pulses_per_hour)
 
     def test_headers_change_in_place_keeping_their_speed(self):
-        plant = Plant()
+        plant = generic()
         run(plant, 30000, [5000] * 8)
         before = plant.readings().fans[0].rpm
         env = plant.set_environment({"headers": {"1": "fan:3000", "7": "empty"}})

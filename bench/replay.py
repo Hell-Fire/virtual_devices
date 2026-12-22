@@ -19,6 +19,8 @@ GOLDEN = Path(__file__).resolve().parents[1] / "fixtures/golden/bench-1021.json"
 CONTROLS = GOLDEN.with_name("controls-1021.json")
 FAN = GOLDEN.with_name("fan-1021.json")
 TIMING = GOLDEN.with_name("timing-1021.json")
+ATTACHED = GOLDEN.with_name("attached-1021.json")
+SETTLED_REPORTS = 6
 CONTROL_FIELDS = ("sensor16", "unit16", "input_offset", "output_offset", "scale", "controller",
                   "power", "flags", "rpm", "current")
 USB_FIELDS = {"hardware": (7, 9), "firmware": (13, 15), "saved": (15, 17), "sensors_2_to_4": (63, 69),
@@ -243,6 +245,63 @@ def compare_fans(recording, header="spare"):
     return dict(reports=sum(s["samples"] for s in stats), differences=errors, analog_deltas=analog, fan_runs=stats)
 
 
+def attached_settings(preset, boost):
+    data = bytearray(SETTINGS)
+    for output, power in enumerate([preset[0]] * 6 + [preset[1], 0]):
+        setup = bench.FAN_SETUP + 9 * output
+        data[setup] = data[setup] & ~3 | (2 if boost and output < 6 else 0)
+        data[setup + 1:setup + 3] = bench.be16(0)
+        data[bench.ch_mode(output)] = 0
+        data[bench.ch_field(output, 0):bench.ch_field(output, 0) + 2] = bench.be16(power)
+    return bench.sealed(data)
+
+
+def compare_attached(recording):
+    """Replay the presets on the default fans and pump. The first step of a run only sets the starting state."""
+    errors, stats = [], {}
+    count = 0
+    for run, steps in recording["runs"].items():
+        clock = ManualClock()
+        dev = Device(clock)
+        rpm, settled, current = ([[] for _ in range(7)] for _ in range(3))
+        flags = 0
+        try:
+            clock.advance(STATUS_PERIOD_MS)
+            for idx, step in enumerate(steps, 1):
+                ms = step["first_ms"]
+                require(0 < ms < STATUS_PERIOD_MS and step["samples"], "invalid step timing or no samples")
+                clock.advance(STATUS_PERIOD_MS - ms)
+                data = attached_settings(step["preset"], step["boost"])
+                reply = dev.control(bytes.fromhex("2109030301005f06"), data)
+                require(reply.kind == OK and reply.actual == len(data), "refused preset")
+                for i, expected in enumerate(step["samples"]):
+                    clock.advance(STATUS_PERIOD_MS if i else ms)
+                    packet = dev.interrupt_in(0x83, 327)
+                    require(packet is not None and packet.kind == OK, "missing status")
+                    if expected is None or idx == 1:
+                        continue
+                    count += 1
+                    status = parse_status(packet.data)
+                    for n in range(7):
+                        want = step["preset"][n == 6]
+                        if status.controllers[n].output != want:
+                            errors.append([f"{run}/{idx}/{i + 1}", "ctrl", n + 1, want, status.controllers[n].output])
+                        off = abs(expected[n] - status.fans[n].rpm)
+                        rpm[n].append(off)
+                        if i >= SETTLED_REPORTS:
+                            settled[n].append(off)
+                        current[n].append(abs(expected[7 + n] // 2 - status.fans[n].current))
+                        flags += expected[14 + n] != status.fans[n].flags
+            require(rpm[0], "empty run")
+        finally:
+            dev.close()
+        stats[run] = dict(rpm_mae=[round(statistics.mean(v), 1) for v in rpm],
+                          settled_mae=[round(statistics.mean(v), 1) for v in settled],
+                          settled_max=[max(v) for v in settled],
+                          ma_mae=[round(statistics.mean(v), 2) for v in current], flags_differ=flags)
+    return dict(reports=count, differences=errors, attached_runs=stats)
+
+
 def compare_timing(recording):
     fields = ("sensor16", "controller", "power")
     require(tuple(recording["fields"]) == fields, "different timing fields")
@@ -369,12 +428,16 @@ def main():
             controls = compare_controls(json.loads(CONTROLS.read_text()))
             fans = compare_fans(json.loads(FAN.read_text()))
             timing = compare_timing(json.loads(TIMING.read_text()))
-            for replay in (controls, fans, timing):
+            hardware = compare_attached(json.loads(ATTACHED.read_text()))
+            for replay in (controls, fans, timing, hardware):
                 result["reports"] += replay["reports"]
                 result["differences"].extend(replay["differences"])
             result["timing_deltas"] = timing["timing_deltas"]
             result["analog_deltas"].extend(fans["analog_deltas"])
             result["fan_runs"] = fans["fan_runs"]
+            result["attached_runs"] = hardware["attached_runs"]
+            for name, run in result["attached_runs"].items():
+                print(name, "outputs 1-7 settled errors", *run["settled_mae"], "rpm, at most", max(run["settled_max"]))
             for i, run in enumerate(result["fan_runs"], 1):
                 print("fan run", i, "mean absolute errors", run["rpm_mae"], "rpm,", run["ma_mae"], "mA")
         print(result["reports"], "samples")

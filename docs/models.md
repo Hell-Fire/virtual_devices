@@ -2,6 +2,7 @@
 
 These profiles let a guest exercise discovery, report parsing, controls and read-back.
 Only the [OCTO](fidelity.md) has a measured fan and coolant model.
+Its default headers are six [measured fans and a D5 pump](control.md#fans-and-pump).
 Keep the simulator [inside a VM](safety.md).
 
 ## Evidence

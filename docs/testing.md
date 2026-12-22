@@ -21,7 +21,7 @@ The device runs on an injectable clock, so tests step time instead of sleeping.
 python3 -m bench.replay
 ```
 
-It checks 734 recorded observations offline and opens no device.
+It checks 2650 recorded observations offline and opens no device.
 [Bench replay](../bench/README.md#offline-replay) lists the recordings and also compares Windows captures.
 See [the paired Windows runs](windows-guest.md#physical-and-virtual-octo) for the scope of the comparison.
 
