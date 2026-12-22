@@ -4,16 +4,16 @@ Test [Coldplate](https://github.com/sknowledge1/Coldplate) with one virtual Aqua
 device or a whole cooling loop. Mix models, add a second controller, interrupt a save
 or reconnect one device while the others keep running.
 
-![Illustration of all 20 virtual device profiles, in the order listed below](docs/devices.png)
+![Coldplate logo beside the words Virtual Devices](docs/devices.png)
 
-| Row | Left to right |
+| Category | Virtual device profiles |
 |---|---|
 | Controllers | OCTO, QUADRO, farbwerk USB, farbwerk 360, poweradjust 3 |
 | Pumps and monitoring | D5 NEXT, aquastream ULTIMATE, aquastream XT, LEAKSHIELD, AMPINEL |
 | Sensors and displays | high flow NEXT, high flow USB, mps flow 100, VISION, tubemeter |
 | Controllers and radiators | aquaero 4, aquaero 5, aquaero 6, aquaduct II/III, aquaduct IV/V |
 
-The artwork is an illustration. The [OCTO model](docs/fidelity.md) uses recorded USB
+The [OCTO model](docs/fidelity.md) uses recorded USB
 data from firmware 1021 and a simulated cooling loop. Fourteen other profiles
 produce synthetic readings. VISION, tubemeter, aquaero 4 and the two aquaduct
 profiles support identification only. See [models and limits](docs/models.md)
