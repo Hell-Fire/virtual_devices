@@ -16,6 +16,12 @@ This page lists every document in virtual_devices and what you find in each.
 | [Control and faults](control.md) | `ctl` commands, exit codes, environment keys, faults and their targets |
 | [Safety](safety.md) | Rules that keep the virtual OCTO away from a real one, and a real OCTO safe |
 
+## Recording a device
+
+| Page | What you find |
+|---|---|
+| [Record your device](recording.md) | One command that makes a virtual copy of a device you own, and what a pull request with it holds |
+
 ## Virtual machines
 
 | Page | What you find |

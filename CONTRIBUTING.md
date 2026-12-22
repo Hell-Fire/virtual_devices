@@ -39,5 +39,8 @@ usbredir: answers the hello
 
 ## Device data
 
-Recordings and reports from other Aqua Computer devices go to Coldplate.
-Open an issue in [Coldplate's issues](https://github.com/sknowledge1/Coldplate/issues).
+Own a device that is modelled from reports only? [Record it](docs/recording.md) with one command.
+The recorder reads the device, walks its pages in the Windows software and prepares the pull request.
+A pull request with a recording changes only its own folder under `fixtures/`.
+
+For anything else about a device, open an issue in [Coldplate's issues](https://github.com/sknowledge1/Coldplate/issues).

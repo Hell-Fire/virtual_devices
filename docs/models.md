@@ -70,6 +70,14 @@ WinUSB binding on interface 0. A listed report can still stall on a read or writ
 The QUADRO descriptor lists output 2. The standalone model still accepts
 the feature save used by Coldplate.
 
+## Recorded devices
+
+A folder `fixtures/<model>-<firmware>/` with a `device.json` holds a recording of a real unit,
+made by [the recorder](recording.md). `serve <model>:<firmware>` then plays it back:
+its descriptors, its settings and its status reports are **seen**. The device accepts every
+report in a length the unit accepts and reads it back. How the unit reacts to a changed
+setting stays **open**, so the readings do not follow a write.
+
 ## Transfers
 
 aquastream XT, high flow USB, mps and poweradjust 3 use feature reads for status.

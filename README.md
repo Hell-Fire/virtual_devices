@@ -46,6 +46,16 @@ See [running a lab](docs/lab.md) for QEMU, USB/IP, faults and persistence.
 The [original OCTO commands](docs/getting-started.md) still work.
 Each model lives under [devices/](devices/).
 
+## Add your own device
+
+Only the OCTO is modelled from a real unit so far. If you own another device, one command
+records it and prepares a pull request. The device is only read. See
+[Record your device](docs/recording.md).
+
+```sh
+python3 -m recorder
+```
+
 ## Verify a change
 
 - Run `python3 -m unittest` for the offline suite.

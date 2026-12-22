@@ -54,10 +54,13 @@ class WindowsGuestTest(unittest.TestCase):
 
     def test_a_failed_device_add_releases_the_port(self):
         failure = guest.QmpError("device_add", {"class": "GenericError", "desc": "no bus"})
-        with patch.object(guest, "qmp", side_effect=[[], {}, failure, {}]) as qmp:
-            with self.assertRaises(guest.QmpError):
-                guest.attach(SimpleNamespace(port=4020, pcap=None))
-            qmp.assert_called_with("chardev-remove", id="octo")
+        for version, option in (((8, 2), "reconnect"), ((10, 1), "reconnect-ms")):
+            qemu = {"qemu": dict(zip(("major", "minor"), version))}
+            with patch.object(guest, "qmp", side_effect=[[], qemu, {}, failure, {}]) as qmp:
+                with self.assertRaises(guest.QmpError):
+                    guest.attach(SimpleNamespace(port=4020, pcap=None))
+                self.assertIn(option, qmp.call_args_list[2].kwargs["backend"]["data"])
+                qmp.assert_called_with("chardev-remove", id="octo")
         self.assertFalse(guest.STATE.exists())
 
     def test_detach_waits_for_device_deletion_before_releasing_the_backend(self):
