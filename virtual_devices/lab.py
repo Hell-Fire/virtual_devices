@@ -10,6 +10,13 @@ from .usbip import UsbipServer
 from .usbredir import UsbredirServer
 
 
+SETUPS = {
+    "aquabus": ("aquaero6", "quadro"),
+    "dual-pump": ("d5next", "d5next", "leakshield", "highflow"),
+    "vision-loop": ("highflow", "octo:1020", "vision"),
+}
+
+
 def port_at(first, index):
     if first == 0:
         return 0
@@ -19,7 +26,11 @@ def port_at(first, index):
 
 
 @contextmanager
-def lab(directory, specs, usbredir=0, usbip=None, stopping=None):
+def lab(directory, specs, usbredir=0, usbip=None, stopping=None, setup=None):
+    if setup:
+        if specs or setup not in SETUPS:
+            raise ValueError("choose either a setup or individual models")
+        specs = SETUPS[setup]
     if not specs or (usbredir is None and usbip is None):
         raise ValueError("choose devices and at least one transport")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -34,8 +45,10 @@ def lab(directory, specs, usbredir=0, usbip=None, stopping=None):
             key, sep, version = spec.partition(":")
             firmware = int(version) if sep else None
             stem = f"{index + 1:02}-{key}"
+            if setup:
+                stem = f"{setup}-{stem}"
             clock = RealClock()
-            device = create(clock, key, index + 1, firmware, directory / f"{stem}.json")
+            device = create(clock, key, index + 1, firmware, directory / f"{stem}.json", setup)
             stack.callback(device.close)
             clock.start()
             stack.callback(clock.stop)

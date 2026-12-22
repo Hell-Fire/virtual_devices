@@ -32,7 +32,43 @@ A different number alone does not reproduce a firmware revision.
 
 The [Coldplate product list](https://github.com/sknowledge1/Coldplate/blob/main/crates/coldplate-proto/src/devices.rs)
 also identifies aquaero4, aquaduct_ii_iii, aquaduct_iv_v, tubemeter and vision.
-Their protocols are **open**. These profiles supply a USB identity only.
+Their protocols are **open**. They supply no readings.
+VISION advertises [report sizes](#reported-setups) on three interfaces.
+
+## Reported setups
+
+The [lab presets](lab.md#reported-setups) use the public summaries on
+[Coldplate #68](https://github.com/sknowledge1/Coldplate/issues/68).
+Report lengths and selected starting values are **reported**.
+Timing, missing fields and all unreported values are **assumed**.
+The simulator uses made-up serial numbers. It contains no owner captures.
+
+- [Linux aquabus pair](https://github.com/sknowledge1/Coldplate/issues/68#issuecomment-7679687843).
+  Both devices give a fixed, read-only view. The QUADRO reports address 28
+  and 522 pulses per litre. Its four speeds appear in aquaero 6 slots 5–8.
+  The [Windows report](https://github.com/sknowledge1/Coldplate/issues/68#issuecomment-7679801451)
+  confirms the same vendor interfaces and report sizes. The old collector
+  listed each twice. The simulator presents one of each. Bus commands,
+  address changes and unplugging one end of the aquabus link remain **open**.
+- [Two pumps](https://github.com/sknowledge1/Coldplate/issues/68#issuecomment-7933367564).
+  Both D5 NEXT units advertise 162 bytes and LEAKSHIELD advertises 837.
+  Their firmware is **open**. The preset uses the usual synthetic readings
+  with zero padding. The meter starts at 33 l/h with no external probe.
+- [Display loop](https://github.com/sknowledge1/Coldplate/issues/68#issuecomment-7952510434).
+  The meter starts at 178.7 l/h with a −1.40 °C internal offset and no
+  external probe. Both meter presets use the reported limits, brightness
+  and standby flags. Actual alarm responses remain **open**.
+  The OCTO uses the 1021 model with a 1020 version number.
+  VISION advertises a 272-byte input on vendor interface 0.
+  Its other two interfaces are inert. No key presses, display contents
+  or temperature readings are simulated.
+
+Only the HID sizes were reported. The exact descriptors and endpoint
+numbers are **assumed**. Auxiliary interfaces without known reports use
+idle USB endpoints. Models without a bulk interface omit the OCTO’s
+WinUSB binding on interface 0. A listed report can still stall on a read or write.
+The QUADRO descriptor lists output 2. The standalone model still accepts
+the feature save used by Coldplate.
 
 ## Transfers
 

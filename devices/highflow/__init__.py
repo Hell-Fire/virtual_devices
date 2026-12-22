@@ -29,6 +29,7 @@ def build(firmware=None):
     device = model("high flow NEXT", 0xF012, 1017, firmware, 164, interface=1,
                    boot_offset=0x18, boot_size=4, settings=sealed(settings), names=names(773, 1, labels),
                    save=SAVE_REPORT, save_kind="output", checksum="crc16_usb")
+    device["inventory"] = {(1, 1): 164, (2, 2): 11, (3, 3): 682, (3, 8): 773, (3, 12): 1025}
     return start(device, update)
 
 
@@ -51,3 +52,27 @@ def update(status, reports, elapsed_ms):
               seconds * 666 // 30 & 0xFFFFFFFF, seconds & 0xFFFFFFFF)
     status[0x79] = data[0x2A7]
     pack_into(">hhHH", status, 0x94, internal, external, 500, 500)
+
+
+def configure(device, setup):
+    fast = setup == "vision-loop"
+    data = bytearray(device["settings"])
+    data[0x10] = 1 if fast else 2
+    data[0x28D] = 0xF3 if fast else 0xD3
+    pack_into(">h", data, 0x2B, -140 if fast else 0)
+    pack_into(">4H", data, 0x29E, 600 if fast else 450, 4500, 4500, 7000 if fast else 3000)
+    device["settings"] = sealed(data)
+
+    def meter(status, reports, elapsed_ms):
+        update(status, reports, elapsed_ms)
+        load = pulse(elapsed_ms)
+        flow = 1787 + load // 4 if fast else 330 + load // 8
+        internal = temperature(reports[3], 0x2B, 2469 + load if fast else 3087 - load // 2)
+        pack_into(">2H2hHh", status, 0x51, flow, flow, internal, 0x7FFF, 10000, 0)
+        pack_into(">H", status, 0x5F, 143 if fast else 425)
+        pack_into(">hh", status, 0x94, internal, 0x7FFF)
+        seconds = elapsed_ms // 1000
+        litres = seconds * (1787 if fast else 330) / 36000
+        pack_into(">2I", status, 0x65, int(litres) & 0xFFFFFFFF, int(litres * 666) & 0xFFFFFFFF)
+
+    device["update"] = meter

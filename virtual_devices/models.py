@@ -1,6 +1,7 @@
 import json
 from importlib import import_module
 
+from devices._reports import start
 from devices.octo.device import BULK_OUT, Device, Options
 from devices.octo.reports import checksum_ok, crc16_usb, is_query, serial_halves
 from .descriptors import OK, STALL, Descriptors, Reply, string_descriptor
@@ -14,17 +15,22 @@ CATALOG = (
 )
 
 
-def profile(key, firmware=None):
+def profile(key, firmware=None, setup=None):
     if key not in CATALOG:
         raise ValueError(f"unknown model {key!r}, see list")
     if firmware is not None and not 0 <= firmware <= 65535:
         raise ValueError("firmware must fit in two bytes")
     module = import_module(f"devices.{key}")
-    return dict(module.build(firmware), key=key, update=getattr(module, "update", None))
+    model = dict(module.build(firmware), key=key, update=getattr(module, "update", None))
+    if setup and hasattr(module, "configure"):
+        module.configure(model, setup)
+        model["status"] = bytearray(model["status"])
+        start(model, model["update"])
+    return model
 
 
-def create(clock, key, number=1, firmware=None, path=None):
-    model = profile(key, firmware)
+def create(clock, key, number=1, firmware=None, path=None, setup=None):
+    model = profile(key, firmware, setup)
     serial = f"{9999 + number:05}-00000" if model.get("serial_size") == 2 else f"10000-{number:05}"
     options = Options(firmware=model["firmware"], serial=serial)
     if key == "octo":
@@ -45,7 +51,7 @@ def report_map(model):
             writes[key] = "write-" + name
     if model.get("save"):
         writes[3 if model["save_kind"] == "feature" else 2, model["save"][0]] = "save"
-    return reads, writes
+    return reads, {} if model.get("snapshot") else writes
 
 
 def hid_report(model):
@@ -54,6 +60,7 @@ def hid_report(model):
     lengths.update({key: len(model["save"]) for key, name in writes.items() if name == "save"})
     for code, length in model.get("outputs", {}).items():
         lengths[2, code] = length
+    lengths = model.get("inventory", lengths)
     if not lengths:
         lengths[1, 1] = 2
     data = bytearray.fromhex("06 00 ff 09 01 a1 01 15 00 26 ff 00 75 08")
@@ -75,15 +82,36 @@ class ModelDescriptors(Descriptors):
         self.strings[2] = string_descriptor(model["name"])
         self.report = hid_report(model)
         self.hid_interface = model.get("interface", 1)
-        parts = self._walk()
-        parts[0] = bytearray(parts[0])
-        for index, part in enumerate(parts):
-            if part == self.hid:
-                self.hid = part[:-2] + len(self.report).to_bytes(2, "little")
-                parts[index] = self.hid
-            elif part[1] == 4 and part[2] == 1 and self.hid_interface == 2:
-                parts[index] = bytes.fromhex("09 04 01 00 00 ff 00 00 00") + part[:2] + b"\x02" + part[3:]
-                parts[0][4] = 3
+        self.hid = self.hid[:-2] + len(self.report).to_bytes(2, "little")
+        self.passive = set()
+        header, association, bulk, bulk_in, bulk_out, hid, _, interrupt = self._walk()
+        parts = [bytearray(header)]
+        if self.hid_interface == 1:
+            parts.extend((association, bulk, bulk_in, bulk_out))
+        else:
+            self.device = self.device[:2] + bytes.fromhex("00 02 00 00 00") + self.device[7:]
+            self.bos = None
+            self.strings.pop(0xEE)
+            self.vendor.clear()
+        auxiliary = model.get("auxiliary", {})
+        first = 1 if self.hid_interface == 1 else 0
+        for number in range(first, max([self.hid_interface, *auxiliary]) + 1):
+            if number == self.hid_interface:
+                parts.extend((hid[:2] + bytes([number]) + hid[3:], self.hid, interrupt))
+            else:
+                sizes = auxiliary.get(number)
+                parts.append(bytes([9, 4, number, 0, 1, 3 if sizes else 255, 0, 0, 0]))
+                if sizes:
+                    report = bytearray.fromhex("05 01 09 00 a1 01 75 08")
+                    for code, length in enumerate(sizes, 1):
+                        report.extend((0x85, code, 0x95, length - 1, 0x81, 3))
+                    report.append(0xc0)
+                    desc = self.hid[:-2] + len(report).to_bytes(2, "little")
+                    self.auxiliary[number] = {0x21: desc, 0x22: bytes(report)}
+                    parts.append(desc)
+                self.passive.add(0x84 + number)
+                parts.append(bytes([7, 5, 0x84 + number, 3, 64, 0, 5]))
+        parts[0][4] = sum(part[1] == 4 for part in parts)
         parts[0][2:4] = sum(map(len, parts)).to_bytes(2, "little")
         self.configuration = b"".join(parts)
 
@@ -202,14 +230,21 @@ class ReportDevice(Device):
             return Reply(STALL)
         return super()._report_request(request, data)
 
+    def interrupt_in(self, endpoint, length):
+        if endpoint in self.descriptors.passive:
+            return None
+        return super().interrupt_in(endpoint, length)
+
     def bulk_out(self, endpoint, data):
         with self.lock:
+            if self.descriptors.hid_interface != 1:
+                return Reply(STALL)
             if is_query(data) and not self.model.get("identification_only"):
                 return super().bulk_out(endpoint, data)
             refusal = self._endpoint_refusal(endpoint, BULK_OUT)
             if refusal is not None:
                 return refusal
-            if not data or data[0] != 4 or len(data) != self.model["sensor_len"]:
+            if self.model.get("snapshot") or not data or data[0] != 4 or len(data) != self.model["sensor_len"]:
                 return Reply(STALL)
             start = 0 if self.model["key"] == "leakshield" else 1
             if crc16_usb(data[start:-2]) != int.from_bytes(data[-2:], "big"):
