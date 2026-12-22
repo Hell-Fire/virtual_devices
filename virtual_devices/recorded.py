@@ -46,6 +46,8 @@ class RecordedDescriptors(Descriptors):
         raw = (folder / "usb-descriptors.bin").read_bytes()
         self.device, self.configuration = raw[:DEVICE_LEN], raw[DEVICE_LEN:]
         self.hid_interface = model["interface"]
+        self.passive = {addr for addr, kind, _, iface, _ in self.endpoints()
+                        if kind == 3 and addr & 0x80 and iface != self.hid_interface}
         self.hids, number = {}, None
         for part in self._walk():
             number = part[2] if part[1] == INTERFACE else number

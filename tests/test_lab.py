@@ -12,6 +12,7 @@ from virtual_devices.control import control
 from virtual_devices.descriptors import OK, STALL
 from virtual_devices.lab import lab
 from virtual_devices.models import CATALOG, create, profile
+from virtual_devices.recorded import FIXTURES, statuses
 from virtual_devices.usbip import OP_HEADER, OP_REQ_DEVLIST, RECORD, USBIP_VERSION, recv_exact
 
 
@@ -26,6 +27,21 @@ class Lab(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
+
+    def test_recorded_octo_replays_in_an_existing_lab(self):
+        folder = FIXTURES / "octo-1020"
+        path = self.folder / "01-octo.json"
+        create(ManualClock(), "octo", path=path).close()
+        original = path.read_bytes()
+        clock = ManualClock()
+        dev = create(clock, "octo", firmware=1020, path=path)
+        self.addCleanup(dev.close)
+        for name in ("feature-03.bin", "feature-08.bin"):
+            report = (folder / name).read_bytes()
+            self.assertEqual(request(dev, 3, report).data, report)
+        clock.advance(dev.options.status_period_ms)
+        self.assertIn(dev.interrupt_in(0x83, 327).data, [frame for _, frame in statuses(folder)])
+        self.assertEqual(path.read_bytes(), original)
 
     def test_interfaces_and_report_routing(self):
         for key in CATALOG:
