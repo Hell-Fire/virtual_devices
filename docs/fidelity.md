@@ -23,6 +23,8 @@ It is for anyone who needs to know how far a result on the simulator holds for a
 The marks are those of [the behaviour spec](spec/behaviour.md): **seen**, **measured**, **reported**, **decoded**, **assumed**, **open**.
 The codes B, P, A, F, D, S, X, R and W are the sources named there.
 R stands for the bench runs on the real OCTO of 12 Dec 2026, by test.
+R:e1 to R:e5 are the runs of 22 Dec 2026 on six fans and a D5 pump: rising steps, falling steps, single changes, long holds, start boost.
+[Bench replay](../bench/README.md#offline-replay) says what they hold.
 W stands for the paired Windows guest runs and the simulator-only tests.
 
 "Run" means the end-to-end runs in a Fedora guest on 2026-12-09, with kernel 7.3.8 and `coldplatectl` 0.5.0.
@@ -139,7 +141,7 @@ Their transcripts are not published.
 | Follow: mode 3..10 takes fan 1..8's controller output and output; own limits ignored; own boost acts | measured | behaviour.md "Follow another fan" (B:122-125); X |
 | Follow loops and modes above 10 keep the last controller and output | assumed (model) | F:176-193; open-questions b14 |
 | Start boost gives 100% with flag `0x04`. It can continue after a nonzero RPM appears | measured on output 8 | R:d10, behaviour.md "Start boost" |
-| 3 % boost cycle about 5 s (measured about 6 s) | measured, model close | B:150 |
+| 3 % boost cycle about 6 s (measured 5 to 6 s). The measured fans peak higher: fan 2 read 760 to 950 rpm, the model about 600 | measured, model close | B:150, R:e5 |
 | No-speed flag `0x08` 5 s after output above 0 with no speed signal; cleared at output 0 or a speed signal; kept across preset and mode changes | seen and measured | P:71; B:228-232; R:b1, R:b13 |
 | Speed alarm on the no-speed flag. Enabling the alarm while the flag is already set raises it by the next status report | measured | B:220; R:b17 |
 | Temperature alarm after 2 s strictly above the limit, the limit signed; a missing sensor after 2 s | measured; strict assumed | B:217-218; R:b17 (1.7 to 2.7 s), R:b18 (1.8 to 2.8 s); F:312 |
@@ -165,9 +167,21 @@ Their transcripts are not published.
 
 | Behaviour | Mark | Source |
 |---|---|---|
-| Headers 1–6 fans, 7 the pump, 8 empty; full speeds 1680, 1450, 1380, 1335, 1465, 1360, 2780 rpm | assumed (demo) | D:256-303 |
+| Headers 1–6 `virtual_fan:1` to `virtual_fan:6`, 7 `virtual_d5`, 8 empty | measured hardware | R:e1 to R:e5 |
+| `virtual_fan`: speed and current of each fan at 16 powers from 6 to 100 %, straight lines between | measured | R:e1, R:e2 |
+| `virtual_fan` starts at 10 %, not at 9 %; still turns at 6 %, stops at 5 % | measured | R:e1 to R:e3 |
+| `virtual_fan` start kick, acceleration, slowing and the current while they last | fitted to measured series | R:e3 |
+| `virtual_fan:1` draws 7 to 8 mA standing with power, the others 0 | measured | R:e1, R:e2 |
+| Fans 2, 3, 5 and 6 settle near 420 rpm at 30 % from below and near 445 from above. The model has one speed for both | measured, not modelled | R:e1, R:e2 |
+| `virtual_d5`: about 800 rpm up to 30 %, 4813 rpm at 100 %, 20 points; never stops | measured | R:e1, R:e2 |
+| `virtual_d5` runs at full speed at 0 %, where the OCTO sends no PWM signal | measured, cause assumed | R:e1, R:e2 |
+| `virtual_d5` changes speed by at most 1100 rpm/s | fitted to measured series | R:e3 |
+| Both keep their speed curve whatever the supply, the air or the coolant does. After a power cut they start from rest | assumed | none |
+| Speed readout of both: a new value each second. A change above 100 rpm shows at once, a smaller one closes by 1/32 a second. 0 about 3 s after the pulses stop | fitted to 65 measured series, 0.7 rpm RMS | R:e1 to R:e4 |
+| A minority of stops read 0 after 1 to 1.6 s. The model always takes 3 s | measured, not modelled | R:e3 |
+| Start boost on these headers ends 2 s after the first speed reading; the no-speed flag clears at that reading | measured | R:e5 |
 | Fans start at 10 % and stop at 5 % | measured (fan 1) | B:151 |
-| Default fans 1–6 interpolate measured speeds at 26.69–32.87% and join the linear model at 0 and 50%. Generic headers use full speed × output. Each second leaves 70% of the gap | measured points, dynamics assumed | R:a14, X, D:856-910 |
+| Generic headers use full speed × output. Each second leaves 70% of the gap | assumed (demo) | D:856-910 |
 | Generic speed signal 2 s after a start, held 3 s after a stop | assumed (demo) | D:856-910 |
 | Optional `spare` fan on output 8 stayed stopped at 5% and 8%, started at 10%, reached 1394 rpm at full output and drew about 81 mA there | measured on one fan | R:d10 |
 | Boost from rest at 25% and 40% gave four full-power reports. RPM first rose in the third. Cutting output gave two or three further speed readings | measured on one fan | R:d10 |
@@ -175,9 +189,9 @@ Their transcripts are not published.
 | Sensor, controller and output fields sometimes reflected different updates within the same report. The simulator samples on a single 25 ms tick | measured timing difference | R:b16 |
 | Empty header: 0 rpm, supply voltage above 0 % | seen and measured | B:433-434; X fan 8; R:b1, R:b13, R:b14 |
 | Voltage = supply (12.16 V) above 0 %, 0 V at 0 % | decoded | behaviour.md "Output to speed" (X) |
-| Generic current full_ma × output^1.6 (82, 20, 20, 25, 25, 22 mA), kept in 0.5 mA; gives the dump's currents and its words at `0x21` at 32.87 % | assumed fit | X; wire.md 5.4 |
+| Generic current full_ma × output^1.6 (20 mA unless set), kept in 0.5 mA | assumed fit | X; wire.md 5.4 |
 | Generic stalled fan draws 7 mA (word 14 at `0x21` + 2n) | measured; the word decoded | B:152; wire.md 5.4 |
-| Pump draws 0 mA | seen, why open | X; open-questions a19 |
+| Pump draws 0 mA. It has its own supply. With every fan output at 0 % its current word read 5 to 6 (2.5 to 3 mA), which the model leaves out | measured | X; R:e1, R:e2 |
 | Power = floor(V × I / 1000) | decoded | X |
 | Torque from the power and speed words, 0 at 1 rpm or below | seen formula; the words differ from the device's finer readings | P:70; open-questions a18 |
 | Water starts at 33.5 °C and drifts within 20..45 °C; sensors 2–4 not connected | assumed (demo); sensors seen | D; X |

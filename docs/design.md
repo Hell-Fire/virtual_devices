@@ -33,12 +33,14 @@ virtual_devices/
   usbredir.py     UsbredirServer, Reader, encode
   control.py      Simulator, handle, ControlServer, control, parse_words
 devices/<key>/   one model per folder
+devices/virtual_fan/, devices/virtual_d5/   the measured fans and pump; no USB
 devices/octo/
   __init__.py     FIXTURES, fixture(), SERIAL
   reports.py      CRC, report and packet layouts, Settings, Status
   memory.py       Flash, Rules, Memory: RAM and flash, save, counters, profile
   firmware.py     Override, Drive, TargetController, SoftwareSensors, Firmware
   plant.py        Header, FanReading, Readings, Plant: fans, pump, water, flow, supply
+  readout.py      Readout: the speed the OCTO reports for the measured hardware
   device.py       Options, Faults, Listener, Device: the USB-level facade
   __main__.py     original OCTO command line
 virtual_octo/     compatibility imports and entry point
@@ -467,13 +469,17 @@ inside; `Readings` in device units.
 ```python
 @dataclass
 class Header:
-    kind: str = "fan"          # "fan" | "pump" | "empty"
+    kind: str = "fan"          # "fan" | "pump" | "empty" | "spare" | "virtual_fan" | "virtual_d5"
     full_rpm: int = 1500
+    full_ma: int = 20
+    number: int = 0            # which virtual_fan
 
 @dataclass(frozen=True)
 class FanReading:
     rpm: int; voltage: int; current: int; electrical: int; torque: int
     speed_signal: bool
+    current_halves: int = 0
+    boost_over: bool | None = None   # None: with speed_signal
 
 @dataclass(frozen=True)
 class Readings:
@@ -499,11 +505,11 @@ Environment keys, as in the earlier fake's `env`:
 | `drift` | bool |
 | `flow` | l/h; a number fits a meter, `None` removes it |
 | `sensors` | {"1".."4": °C or "none"} |
-| `headers` | {"1".."8": "kind:full_rpm"} |
+| `headers` | {"1".."8": "kind:full_rpm", "virtual_fan:1".."virtual_fan:6" or "virtual_d5"} |
 | `supply` | V |
  Generic fans keep their speed
-on a change. Attaching or removing the measured `spare` profile starts
-from rest. Power and boost state drive its estimated speed and current.
+on a change. Attaching or removing the measured `spare`, `virtual_fan` or
+`virtual_d5` profile starts from rest. Power and boost state drive its estimated speed and current.
 Noise comes from the seeded xorshift32 of
 `behaviour.md` "How the demo drives the model", so runs repeat.
 
@@ -812,6 +818,7 @@ modules agree. Each is **assumed** in [Fidelity](fidelity.md).
 | `descriptors.py`, `reports.py` | `test_descriptors.py`, `test_reports.py` |
 | `memory.py` | `test_memory.py` |
 | `firmware.py`, `plant.py` | `test_firmware.py`, `test_plant.py` |
+| `readout.py`, `devices/virtual_fan/`, `devices/virtual_d5/` | `test_attached.py` |
 | `device.py`, `control.py`, `__main__.py` | `test_device.py`, `test_control.py` |
 | `usbip.py` | `test_usbip.py` |
 | `usbredir.py` | `test_usbredir.py` |

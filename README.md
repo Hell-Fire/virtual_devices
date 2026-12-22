@@ -14,7 +14,8 @@ or reconnect one device while the others keep running.
 | Controllers and radiators | aquaero 4, aquaero 5, aquaero 6, aquaduct II/III, aquaduct IV/V |
 
 The [OCTO model](docs/fidelity.md) uses recorded USB
-data from firmware 1021 and a simulated cooling loop. Fourteen other profiles
+data from firmware 1021 and a simulated cooling loop with
+[six measured fans and a D5 pump](docs/control.md#fans-and-pump). Fourteen other profiles
 produce synthetic readings. VISION, tubemeter, aquaero 4 and the two aquaduct
 profiles support identification only. See [models and limits](docs/models.md)
 for the settings and commands each model accepts.

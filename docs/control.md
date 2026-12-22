@@ -43,7 +43,7 @@ python3 -m virtual_octo ctl --control local/octo.sock restart off_ms=2000
 | `drift` | `false` |
 | `flow` | l/h |
 | `sensorN` | °C, or `none` |
-| `fanN` | `fan:RPM`, `pump:RPM`, `spare` or `empty` |
+| `fanN` | `virtual_fan:1` to `virtual_fan:6`, `virtual_d5`, `fan:RPM`, `pump:RPM`, `spare` or `empty` |
 | `supply` | V |
 | `pulses` | N |
 
@@ -63,11 +63,21 @@ Status reports continue.
 
 `busy` and `wedge` model a single incident (R:b6 in [open questions](spec/open-questions.md)). Its cause is open.
 
-## Checking against recordings
+## Fans and pump
+
+Outputs 1 to 6 start with `virtual_fan:1` to `virtual_fan:6`, output 7 with `virtual_d5`.
+They are models of six real fans and an EK-Loop D5 G3 PWM pump, measured on an OCTO with firmware 1021.
+Either fits any output: `env fan8=virtual_d5`, or `env fan8=virtual_fan:3`. `virtual_fan` alone is fan 1.
+They take no other speed. For one, use `fan:RPM` or `pump:RPM`.
+
+The D5 runs at full speed at 0 %, as the real one does: the OCTO then sends no PWM signal.
+[Fidelity](fidelity.md#fans-pump-and-water-plantpy) lists what was measured and what is left out.
 
 Output 8 starts empty.
 To attach the fan model measured on firmware 1021, use `env fan8=spare`. It has its own speed and current curves.
 Use `env fan8=empty` to remove it.
-Both commands affect the simulator only.
+These commands affect the simulator only.
+
+## Checking against recordings
 
 To compare the simulator with recordings of the real OCTO, see [Testing](testing.md#offline-replay).

@@ -47,8 +47,9 @@ python3 -m bench.replay --strict --json local/differences.json
 python3 -m bench.replay --usb local/physical.pcap local/virtual.pcap
 ```
 
-These commands open no device. The default reads four recordings from
-`fixtures/golden/` made on firmware 1021 on 12 December 2026.
+These commands open no device. The default reads five recordings from
+`fixtures/golden/` made on firmware 1021, `attached-1021.json` on
+22 December 2026 and the others on 12 December 2026.
 
 - `bench-1021.json` contains 264 observations from b1, b2, b13, b14,
   b17, b18 and b20. The replay reconstructs writes from the bench plan,
@@ -73,6 +74,17 @@ These commands open no device. The default reads four recordings from
   completion to report receipt. For an update within one 25 ms tick,
   the first report can show either the previous or the new value for
   each field. The second report must match exactly.
+- `attached-1021.json` contains 1916 compared reports of the six fans on
+  outputs 1 to 6 and the D5 pump on output 7, behind `virtual_fan` and
+  `virtual_d5`. The runs are `rising` (R:e1), `falling` (R:e2), `steps`
+  (R:e3), `settled` (R:e4) and `boost` (R:e5). Each step holds the presets
+  for the fans and the pump, then speed, current in 0.5 mA and flags of
+  outputs 1 to 7, one report a second. The first step only sets the starting
+  state. The controller output must match exactly. Speeds, currents and flags
+  are reported, not judged; `tests/test_replay.py` holds the limits. These
+  runs informed the models. They were made through the Coldplate service with
+  the owner's approval, which `octo_bench.py` does not replace: it never writes
+  output 7.
 
 Exit status 1 means a difference outside the reported allowances.
 On outputs 1–7 the controller and power sometimes differ by up to

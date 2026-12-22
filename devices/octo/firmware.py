@@ -174,7 +174,8 @@ class Firmware:
         units = tuple(unit if value is not None else 0 for value, unit in zip(software, self.software.units))
         self.sensed = Sensed(temperatures, flow, flow_valid, software, units)
         turning = [fan.speed_signal for fan in readings.fans]
-        self.drives = self._drive(settings, turning)
+        boosted = [fan.speed_signal if fan.boost_over is None else fan.boost_over for fan in readings.fans]
+        self.drives = self._drive(settings, boosted)
         self._flag(turning, now_ms)
         self._alarm(settings, now_ms)
         self._signal(settings.signal_output, now_ms)
@@ -189,7 +190,7 @@ class Firmware:
             return self.sensed.software[number - SOFTWARE_FIRST]
         return None
 
-    def _drive(self, settings: Settings, turning: list[bool]) -> list[Drive]:
+    def _drive(self, settings: Settings, boosted: list[bool]) -> list[Drive]:
         modes = [channel.mode for channel in settings.channels]
         own = [self._own(f, settings) if modes[f] in (PRESET, TARGET, CURVE) else None for f in range(FANS)]
         result = []
@@ -203,7 +204,7 @@ class Firmware:
             kept = found if found is not None else self.kept[f]
             self.kept[f] = Drive(kept.controller, kept.output)
             self.running[f] = kept.controller > 0
-            boosting = settings.fans[f].start_boost and kept.output > 0 and not turning[f]
+            boosting = settings.fans[f].start_boost and kept.output > 0 and not boosted[f]
             result.append(Drive(kept.controller, FULL if boosting else kept.output, boosting))
         return result
 
