@@ -32,3 +32,8 @@ def update(status, reports, elapsed_ms):
         value = requested(data, setup, controller, [coolant])
         fan(status, offset, data, setup, value, rpm, current)
     pack_into(">H", status, 0x59, u16(status, 0x74) // 3)
+
+
+def configure(device, setup):
+    device["status"] += bytes(4)
+    device["inventory"] = {(1, 1): 162, (2, 2): 11, (3, 3): 809, (3, 8): 773, (3, 12): 1025}

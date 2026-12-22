@@ -22,3 +22,9 @@ def update(status, reports, elapsed_ms):
     pack_into(">HhhhH", status, 279, 31000, 3100 + load, 0, 3100 + load, 2700)
     pack_into(">3H", status, 291, 2800, 3100, 3400)
     pack_into(">2H", status, 311, 280, 400)
+
+
+def configure(device, setup):
+    device["status"] += bytes(17)
+    device["auxiliary"] = {2: None}
+    device["inventory"] = {(1, 1): 837, (2, 2): 11, (3, 3): 750, (3, 5): 1028, (3, 8): 3091}

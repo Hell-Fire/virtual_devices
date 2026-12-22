@@ -33,6 +33,11 @@ def aquaero(generation, firmware):
     device = model(f"aquaero {generation}", 0xF001, 2104, firmware,
                    903 if version >= 2100 else 871, firmware_offset=11, serial_offset=7,
                    settings=bytes(settings), interface=2, outputs={6: 7})
+    if generation == 6 and version == 2104:
+        device["inventory"] = {
+            (1, 1): 903, (1, 3): 8, (1, 12): 1038, (3, 8): 2113, (3, 11): 2707,
+            (2, 4): 2114, (2, 6): 7, (2, 7): 17, (2, 9): 1038, (2, 10): 28,
+        }
     pack_into(">H", device["status"], 5, 1200)
     boot, hardware = (102, 5600) if generation == 5 else (200, 6000)
     pack_into(">HH", device["status"], 13, boot, hardware)

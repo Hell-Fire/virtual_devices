@@ -12,6 +12,26 @@ Use `python3 -m virtual_devices list` to see the device keys. See
 [models and limits](models.md) for which versions have distinct layouts.
 Each instance has its own clock, reports, simulated power and faults.
 
+## Reported setups
+
+To try one of the [reported combinations](models.md#reported-setups), choose
+a setup in place of the model list. Start one lab at a time.
+
+```sh
+python3 -m virtual_devices serve --setup aquabus --usbredir 4000
+python3 -m virtual_devices serve --setup dual-pump --usbredir 4000
+python3 -m virtual_devices serve --setup vision-loop --usbredir 4000
+```
+
+Use one port per device in the order below. Run the Coldplate collector
+in the guest. Each setup keeps its own settings and sockets.
+
+| Setup | Devices starting at port 4000 |
+|---|---|
+| `aquabus` | aquaero 6, QUADRO |
+| `dual-pump` | D5 NEXT, D5 NEXT, LEAKSHIELD, high flow NEXT |
+| `vision-loop` | high flow NEXT, OCTO 1020, VISION |
+
 ## Connecting
 
 Add these arguments to an isolated QEMU guest with a free USB controller slot.

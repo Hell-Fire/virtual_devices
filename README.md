@@ -41,6 +41,7 @@ python3 -m virtual_devices ctl local/lab/02-quadro.sock disconnect
 python3 -m virtual_devices ctl local/lab/02-quadro.sock fault stall targets=write-settings count=1
 ```
 
+Try the [three reported setups](docs/lab.md#reported-setups) with the Coldplate collector.
 See [running a lab](docs/lab.md) for QEMU, USB/IP, faults and persistence.
 The [original OCTO commands](docs/getting-started.md) still work.
 Each model lives under [devices/](devices/).

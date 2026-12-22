@@ -24,6 +24,8 @@ def build(firmware=None):
                    settings=sealed(settings), names=names(1013, 3, labels),
                    save=SAVE_REPORT, save_kind="feature", sensor_len=67, checksum="crc16_usb")
     pack_into(">H", device["status"], 1, 3)
+    if device["firmware"] == 1034:
+        device["inventory"] = {(1, 1): 220, (2, 2): 11, (3, 3): 961, (3, 8): 1013}
     return start(device, update)
 
 
@@ -57,3 +59,21 @@ def update(status, reports, elapsed_ms):
             pack_into(">H", status, 0xAA + i * 8, value)
     if len(status) == 220:
         status[0xDB] = data[0x3BD]
+
+
+def configure(device, setup):
+    data = bytearray(device["settings"])
+    pack_into(">H", data, 6, 522)
+    for i, power in enumerate((0, 2000, 5020, 2000)):
+        pack_into(">HH", data, 0x37 + 85 * i, power, 0xFFFF)
+    device.update(settings=sealed(data), update=linked, snapshot=True)
+
+
+def linked(status, reports, elapsed_ms):
+    update(status, reports, elapsed_ms)
+    pack_into(">4H", status, 0x34, 0x7FFF, 0x7FFF, 2419, 2478)
+    pack_into(">H", status, 0x6E, 0)
+    pack_into(">H", status, 0x76, 9)
+    pack_into(">H", status, 0x83, 0)
+    for i, rpm in enumerate((745, 0, 0, 1493)):
+        pack_into(">H", status, 0x78 + 13 * i, rpm)

@@ -87,6 +87,7 @@ class Descriptors:
         recorded = fixture("usb-descriptors.bin")
         self.device = recorded[:DEVICE_LEN]
         self.configuration = recorded[DEVICE_LEN:DEVICE_LEN + struct.unpack_from("<H", recorded, DEVICE_LEN + 2)[0]]
+        self.auxiliary = {}
         self.hid = next(d for d in self._walk() if d[1] == HID)
         self.report = fixture("hid-report-descriptor-hidraw5.bin")
         self.bos = fixture("descriptors/bos.bin")
@@ -158,6 +159,8 @@ class Descriptors:
         return {DEVICE: self.device, CONFIGURATION: self.configuration, BOS: self.bos}.get(kind)
 
     def _get_class_descriptor(self, setup: Setup, usb: UsbState) -> bytes | None:
+        if setup.index in self.auxiliary and not setup.value & 0xFF:
+            return self.auxiliary[setup.index].get(setup.value >> 8)
         if setup.index != self.hid_interface or setup.value & 0xFF:
             return None
         return {HID: self.hid, HID_REPORT: self.report}.get(setup.value >> 8)
