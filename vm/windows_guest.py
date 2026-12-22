@@ -63,13 +63,42 @@ PASSWORD = LOCAL / "password"
 SETUP_ISO = LOCAL / "setup.iso"
 STATE = LOCAL / "state.json"
 SSH_PORT = 2223
+SCREEN = None
+CPU = ("hv_relaxed,hv_vapic,hv_spinlocks=0x1fff,hv_vpindex,hv_runtime,hv_synic,hv_stimer,hv_time,hv_frequencies,"
+          "hv_tlbflush,hv_ipi,model-id=Virtual CPU")
+AGENT_PORT = None
 USER = "tester"
-OVMF_CODE = Path("/usr/share/edk2/ovmf/OVMF_CODE_4M.secboot.qcow2")
-OVMF_VARS = Path("/usr/share/edk2/ovmf/OVMF_VARS_4M.secboot.qcow2")
+FIRMWARE = (Path("/etc/qemu/firmware"), Path("/usr/share/qemu/firmware"))
+MEMORY_MB = 8192
+
+
+def use(folder):
+    """Keep another guest in its own folder, away from the one in `local/win`."""
+    old = LOCAL
+    for name, value in list(globals().items()):
+        if isinstance(value, Path) and value.is_relative_to(old):
+            globals()[name] = folder / value.relative_to(old)
 
 
 def run(*args, **kw):
     return subprocess.run([str(a) for a in args], check=True, **kw)
+
+
+def firmware(folders=FIRMWARE):
+    """The UEFI images QEMU's own firmware list names, the Secure Boot pair first."""
+    found = []
+    for path in (p for folder in folders if folder.is_dir() for p in sorted(folder.glob("*.json"))):
+        entry = json.loads(path.read_text())
+        mapping, features = entry.get("mapping", {}), entry.get("features", [])
+        fits = any(t.get("architecture") == "x86_64" and any("q35" in m for m in t.get("machines", []))
+                   for t in entry.get("targets", []))
+        if fits and mapping.get("device") == "flash" and "nvram-template" in mapping:
+            pair = [(Path(mapping[key]["filename"]), mapping[key]["format"]) for key in ("executable", "nvram-template")]
+            if all(file.is_file() for file, _ in pair):
+                found.append(("enrolled-keys" in features, "requires-smm" in features, *pair))
+    if not found:
+        sys.exit("no UEFI firmware for QEMU; install your distribution's OVMF package (edk2-ovmf or ovmf)")
+    return max(found, key=lambda entry: entry[0])
 
 
 def password():
@@ -83,6 +112,9 @@ def password():
 def unattend(pw):
     lang = "".join(f"<{tag}>en-US</{tag}>" for tag in ("InputLocale", "SystemLocale", "UILanguage", "UserLocale"))
     arch = 'processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
+    checks = "".join(f'''<RunSynchronousCommand wcm:action="add"><Order>{n}</Order>
+     <Path>reg add HKLM\\SYSTEM\\Setup\\LabConfig /v Bypass{name}Check /t REG_DWORD /d 1 /f</Path>
+    </RunSynchronousCommand>''' for n, name in enumerate(("TPM", "SecureBoot", "RAM", "CPU"), 1))
     first = ("cmd /c for %d in (D E F G H I J K) do if exist %d:\\firstboot.ps1 "
              "powershell -NoProfile -ExecutionPolicy Bypass -File %d:\\firstboot.ps1")
     return f"""<?xml version="1.0" encoding="utf-8"?>
@@ -92,6 +124,7 @@ def unattend(pw):
    <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage>{lang}
   </component>
   <component name="Microsoft-Windows-Setup" {arch}>
+   <RunSynchronous>{checks}</RunSynchronous>
    <DiskConfiguration><Disk wcm:action="add"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk>
     <CreatePartitions>
      <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>300</Size></CreatePartition>
@@ -189,11 +222,16 @@ def setup_iso():
     (folder / "firstboot.ps1").write_text(FIRSTBOOT, newline="\r\n")
     (folder / "authorized_keys").write_text(KEY.with_suffix(".pub").read_text())
     SETUP_ISO.unlink(missing_ok=True)
-    run("xorriso", "-as", "mkisofs", "-quiet", "-o", SETUP_ISO, "-V", "VOCTOSETUP", "-J", "-joliet-long",
-        "-r", "-iso-level", "4", folder)
+    tool = next((t for t in (["xorriso", "-as", "mkisofs"], ["genisoimage"], ["mkisofs"]) if shutil.which(t[0])), None)
+    if tool is None:
+        sys.exit("install xorriso or genisoimage")
+    run(*tool, "-quiet", "-o", SETUP_ISO, "-V", "VOCTOSETUP", "-J", "-joliet-long", "-r", "-iso-level", "4", folder)
 
 
 def start_tpm():
+    """Windows runs without a TPM too, so swtpm is optional."""
+    if not shutil.which("swtpm"):
+        return
     TPM_DIR.mkdir(parents=True, exist_ok=True)
     if running(TPM_PID):
         sys.exit("the TPM is still running")
@@ -207,20 +245,25 @@ def start_tpm():
     sys.exit("swtpm did not start")
 
 
-def qemu_args(cdroms, redir=None):
+def qemu_args(cdroms, redir=None, online=True):
+    _, smm, (code, code_format), _ = firmware()
     args = ["qemu-system-x86_64", "-name", "virtual-octo-windows", "-enable-kvm",
-            "-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on",
-            "-cpu", "host", "-m", "8192", "-smp", "4,cores=4",
-            "-drive", f"if=pflash,format=qcow2,unit=0,readonly=on,file={OVMF_CODE}",
+            "-machine", "q35,smm=on" if smm else "q35",
+            *(["-global", "driver=cfi.pflash01,property=secure,value=on"] if smm else []),
+            "-cpu", "host," + CPU, "-m", str(MEMORY_MB), "-smp", "4,cores=4",
+            "-drive", f"if=pflash,format={code_format},unit=0,readonly=on,file={code}",
             "-drive", f"if=pflash,format=qcow2,unit=1,file={VARS}",
-            "-chardev", f"socket,id=chrtpm,path={TPM_SOCK}",
-            "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0",
+            *(["-chardev", f"socket,id=chrtpm,path={TPM_SOCK}",
+               "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", "tpm-crb,tpmdev=tpm0"]
+              if shutil.which("swtpm") else []),
             "-drive", f"file={DISK},if=none,id=disk0,format=qcow2,discard=unmap",
             "-device", "ide-hd,drive=disk0,bus=ide.0,bootindex=1",
-            "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22",
+            "-netdev", f"user,id=n0,restrict={'off' if online else 'on'},hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22"
+            + (f",hostfwd=tcp:127.0.0.1:{AGENT_PORT}-:2224" if AGENT_PORT else ""),
             "-device", "e1000e,netdev=n0",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0",
-            "-vga", "std", "-display", "none", "-vnc", f"unix:{VNC}",
+            *(["-vga", "none", "-device", "VGA,edid=on,xres={},yres={}".format(*SCREEN)] if SCREEN else ["-vga", "std"]),
+            "-display", "none", "-vnc", f"unix:{VNC}",
             "-rtc", "base=utc", "-serial", f"file:{SERIAL}",
             "-qmp", f"unix:{QMP},server,wait=off",
             "-daemonize", "-pidfile", str(PIDFILE)]
@@ -326,12 +369,12 @@ def qmp(command, **arguments):
             return reply["return"]
 
 
-def boot(cdroms, redir=None):
+def boot(cdroms, redir=None, online=True):
     require_stopped()
     QMP.unlink(missing_ok=True)
     start_tpm()
     try:
-        run(*qemu_args(cdroms, redir))
+        run(*qemu_args(cdroms, redir, online))
     except (OSError, subprocess.CalledProcessError):
         if not running():
             stop_pidfile(TPM_PID)
@@ -341,9 +384,10 @@ def boot(cdroms, redir=None):
 
 def prepare(args):
     require_stopped()
-    for path in (ISO, PAYLOAD / "OpenSSH-Win64.msi", OVMF_CODE, OVMF_VARS):
+    for path in (ISO, PAYLOAD / "OpenSSH-Win64.msi"):
         if not path.is_file():
             sys.exit(f"missing {path}")
+    template, form = firmware()[3]
     if DISK.exists() and not args.force:
         sys.exit(f"{DISK} exists; --force installs again")
     if not KEY.exists():
@@ -352,13 +396,13 @@ def prepare(args):
     shutil.rmtree(TPM_DIR, ignore_errors=True)
     DISK.unlink(missing_ok=True)
     run("qemu-img", "create", "-q", "-f", "qcow2", DISK, "80G")
-    run("qemu-img", "convert", "-O", "qcow2", OVMF_VARS, VARS)
+    run("qemu-img", "convert", "-f", form, "-O", "qcow2", template, VARS)
     boot([(ISO, 0), (SETUP_ISO, None)])
     print("booting the installer; pressing a key for the CD prompt")
-    end = time.time() + 25
+    end = time.time() + 15
     while time.time() < end:
         try:
-            qmp("send-key", keys=[{"type": "qcode", "data": "spc"}])
+            qmp("send-key", keys=[{"type": "qcode", "data": "a"}])
         except (OSError, RuntimeError):
             pass
         time.sleep(0.7)
@@ -441,8 +485,12 @@ Start-ScheduledTask -TaskName {name}""")
 
 
 def shot(args):
-    qmp("screendump", filename=str(Path(args.file).resolve()), format="png")
+    shot_file(args.file)
     print(args.file)
+
+
+def shot_file(path):
+    qmp("screendump", filename=str(Path(path).resolve()), format="png")
 
 
 def screen_size():
@@ -545,9 +593,11 @@ def attach(args):
         sys.exit("give --port: the guest was started without --redir")
     if has_backend():
         sys.exit("an OCTO connection exists; detach it first")
+    version = qmp("query-version")["qemu"]
+    again = {"reconnect-ms": 1000} if (version["major"], version["minor"]) >= (9, 2) else {"reconnect": 1}
     qmp("chardev-add", id="octo", backend={"type": "socket", "data": {
         "addr": {"type": "inet", "data": {"host": "127.0.0.1", "port": str(redir)}},
-        "server": False, "reconnect-ms": 1000}})
+        "server": False, **again}})
     extra = {"pcap": str(Path(args.pcap).resolve())} if args.pcap else {}
     try:
         qmp("device_add", driver="usb-redir", chardev="octo", id="octo0", bus="xhci.0", **extra)
@@ -589,8 +639,9 @@ def snapshot(args):
     tpm, uefi = snapshot_paths(args.name)
     if tpm.exists() or uefi.exists():
         sys.exit("snapshot files already exist")
-    if not TPM_DIR.is_dir() or not VARS.is_file():
+    if not VARS.is_file() or shutil.which("swtpm") and not TPM_DIR.is_dir():
         sys.exit("missing guest TPM or UEFI state")
+    TPM_DIR.mkdir(parents=True, exist_ok=True)
     run("qemu-img", "snapshot", "-c", args.name, DISK)
     shutil.copytree(TPM_DIR, tpm)
     shutil.copy2(VARS, uefi)

@@ -13,6 +13,14 @@ control for compatible Aqua Computer hardware.
 - Never pass real devices into a VM that also has virtual ones.
 - Stop only a process you started, never one found by its name.
 
+## Recording a device for its owner
+
+Follow `docs/recording.md`, "With an AI assistant". It needs no other file.
+
+The recorder gives one real device to a VM that holds no virtual one. It
+only reads the device. Keep it that way: nothing a guest sends may reach
+the device.
+
 ## The real OCTO
 
 The rules of Coldplate's `AGENTS.md` under "Devices" hold here too:

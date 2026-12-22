@@ -29,6 +29,12 @@ These rules match the "Devices" rules in [Coldplate's AGENTS.md](https://github.
 
 Reading is always allowed: status reports, settings reads, passive capture.
 
+## The recorder
+
+`python3 -m recorder` gives one real device to a VM that holds no virtual one.
+It only reads the device. Settings and commands from the VM stop in the recorder's memory.
+A change to the recorder must keep it that way. `tests/test_recorder.py` checks it.
+
 ## The bench
 
 `bench/octo_bench.py` writes to a real OCTO.

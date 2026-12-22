@@ -20,7 +20,8 @@ It is for anyone who tests a host program against the simulator or compares the 
 ## A Windows guest
 
 `vm/windows_guest.py` installs Windows 11 unattended and runs it as the user.
-It needs no root and no libvirt, and it gives the guest a software TPM and Secure Boot.
+It needs no root and no libvirt. It gives the guest a software TPM and Secure Boot where
+`swtpm` and that UEFI firmware are installed, and works without them.
 Its files live in `local/win/`.
 They are Microsoft's evaluation ISO and, in `payload/`, these installers:
 

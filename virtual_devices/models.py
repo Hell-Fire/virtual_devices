@@ -4,6 +4,7 @@ from importlib import import_module
 from devices._reports import start
 from devices.octo.device import BULK_OUT, Device, Options
 from devices.octo.reports import checksum_ok, crc16_usb, is_query, serial_halves
+from . import recorded
 from .descriptors import OK, STALL, Descriptors, Reply, string_descriptor
 
 
@@ -20,6 +21,9 @@ def profile(key, firmware=None, setup=None):
         raise ValueError(f"unknown model {key!r}, see list")
     if firmware is not None and not 0 <= firmware <= 65535:
         raise ValueError("firmware must fit in two bytes")
+    folder = recorded.find(key, firmware) if firmware is not None else None
+    if folder:
+        return dict(recorded.build(folder), key=key)
     module = import_module(f"devices.{key}")
     model = dict(module.build(firmware), key=key, update=getattr(module, "update", None))
     if setup and hasattr(module, "configure"):
@@ -191,7 +195,7 @@ class ReportDevice(Device):
         super().__init__(clock, options)
 
     def _descriptors(self):
-        return ModelDescriptors(self.options.serial, self.model)
+        return self.model.get("descriptors", ModelDescriptors)(self.options.serial, self.model)
 
     def _memory(self):
         return ReportMemory(self.model, self.options.serial, self.path)
@@ -228,6 +232,9 @@ class ReportDevice(Device):
     def _report_request(self, request, data):
         if self.model.get("identification_only") or (not request.device_to_host and request.length != len(data)):
             return Reply(STALL)
+        extra = self.model.get("features", {}).get(request.value & 0xFF) if request.value >> 8 == 3 else None
+        if extra and request.device_to_host:
+            return Reply(OK, extra[:request.length])
         return super()._report_request(request, data)
 
     def interrupt_in(self, endpoint, length):
