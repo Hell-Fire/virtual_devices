@@ -38,8 +38,11 @@ def create(clock, key, number=1, firmware=None, path=None, setup=None):
     serial = f"{9999 + number:05}-00000" if model.get("serial_size") == 2 else f"10000-{number:05}"
     options = Options(firmware=model["firmware"], serial=serial)
     if key == "octo":
-        options.state_path = path
-        return Device(clock, options)
+        if "folder" not in model:
+            options.state_path = path
+            return Device(clock, options)
+        if path is not None:
+            path = path.with_stem(f"{path.stem}-{firmware}")
     return ReportDevice(clock, options, model, path)
 
 
