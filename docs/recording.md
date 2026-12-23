@@ -1,7 +1,7 @@
 # Record your device
 
 This page shows how to make a virtual copy of an Aqua Computer device you own, and how to send it here as a pull request.
-You need Linux and the device on USB. Choose one of two ways:
+Check [what would help](coverage.md#what-would-help) first. You need Linux and the device on USB. Choose one of two ways:
 
 | Command | What you get | What it takes |
 |---|---|---|
@@ -33,6 +33,20 @@ Run the same command again after each stop. It goes on where it was.
 6. It stops. Nothing is public yet. Look at the files, then `python3 -m recorder send` opens the pull request with your GitHub login.
 
 Two devices of one model with the same firmware get a folder each, but only one goes through the pages.
+
+## Choose what to send
+
+The recorder [compares](../fixtures/README.md#comparing-submissions) the prepared recordings with
+the copies in your checkout. Prefer ones that fill gaps. A **SKIP** recommendation leaves your
+copy alone. When only some folders add evidence, give their names without the `fixtures/` prefix.
+
+```sh
+python3 -m recorder send --only d5next-1027 highflow-1017-2
+```
+
+With no selection, `send` includes every folder from the run. Use the same selection when
+updating a submission. A different selection uses a different branch. CI compares the submission
+with the latest PR base. It flags duplicates and overwrites even if your checkout is older.
 
 ## Your device is only read
 
@@ -67,7 +81,7 @@ Both work only inside the virtual machine. The software registers the device wit
 
 ## What becomes public
 
-Only the files in `fixtures/<model>-<firmware>/`. Each folder has a README that lists them, and
+The selected recording folders and the generated [coverage catalogue](coverage.md). Each folder has a README, and
 [Recorded devices](../fixtures/README.md) explains them.
 
 - Serial numbers of all connected devices become `10000-00001`, `10000-00002` and so on.
@@ -85,10 +99,14 @@ python3 -m recorder pack --hide "that text"
 ```
 
 The raw reports, pictures of the screen and the virtual machine stay in `local/`, which git ignores.
+The recorder looks up a retained capture by its private USB string. New folders for devices
+with a serial get random names. Older folders still work when the USB string is available.
+The catalogue and comparison never use the private files to identify a unit.
 Delete that folder when the pull request is merged and you do not want to add the pages later. Without
 it the recorder does not know your unit again and makes a second folder for it.
 
-`send` needs `git` and GitHub's `gh`, logged in. It makes your fork, one commit with only these folders, and the pull request.
+`send` needs `git` and GitHub's `gh`, logged in. It makes your fork, one commit and the pull request.
+It generates the catalogue from the public files in that commit without staging your local edits.
 Your own branches stay as they are. After another `pack --hide`, run `send` again to replace the commit.
 A name that was already public may stay readable on GitHub, so look before the first `send`.
 

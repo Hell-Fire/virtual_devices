@@ -17,17 +17,20 @@ import fcntl
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from pathlib import Path
 
+from virtual_devices import compare, coverage, recorded as playback
 from . import LOCAL, ROOT, Stop
 from .mask import Mask
-from .pack import Raw, check, leaks, pack, texts
+from .pack import Raw, check, leaks, merged, pack, texts
 from .read import read
 from .usbfs import Usb, find
 
@@ -76,8 +79,21 @@ def keep(state):
 
 
 def folder(found):
-    """A device's private folder. It follows the unit and not the USB port, and its name does not show the serial."""
-    return LOCAL / f"{found.product:04x}-{hashlib.sha256((found.serial or found.path.name).encode()).hexdigest()[:8]}"
+    """Resume from the private USB string, including older folders. Never hash a unit serial."""
+    prefix = f"{found.product:04x}-"
+    if not found.serial:
+        # Preserve the existing port-based fallback for a device without a serial.
+        return LOCAL / (prefix + hashlib.sha256(found.path.name.encode()).hexdigest()[:8])
+    for path in sorted(LOCAL.glob(prefix + "*/read.json")):
+        try:
+            index = (path.parent / "usb-descriptors.bin").read_bytes()[16]
+            if index:
+                serial = (path.parent / f"string{index}.bin").read_bytes()[2:].decode("utf-16-le")
+                if serial == found.serial:
+                    return path.parent
+        except (OSError, IndexError, UnicodeError):
+            continue
+    return LOCAL / (prefix + secrets.token_hex(8))
 
 
 def devices():
@@ -91,14 +107,6 @@ def devices():
     return found
 
 
-def twin(found, others):
-    """Two devices of one model with the same firmware need only one walk through the pages. Each gets its own folder."""
-    def firmware(device):
-        raw = Raw(folder(device))
-        return raw.key, raw.firmware()[0]
-    return next((o for o in others if firmware(o) == firmware(found)), None)
-
-
 def recorded():
     """The private folders of the last run, or all of a run that ended early."""
     found = [Path(f) for f in load().get("folders", ())] or [path.parent for path in sorted(LOCAL.glob("*/read.json"))]
@@ -110,14 +118,15 @@ def recorded():
 def reading(connected):
     """Read every device that has no recording yet. A device that fails does not hold up the others."""
     from .bridge import Source
-    found, reasons = [], []
+    found, reasons = {}, []
     for device in connected:
         try:
-            if not (folder(device) / "read.json").is_file():
+            place = folder(device)
+            if not (place / "read.json").is_file():
                 say(f"reading {device.name}, two minutes")
                 with Usb(device) as usb:
-                    read(Source(usb), device, folder(device))
-            found.append(device)
+                    read(Source(usb), device, place)
+            found[device] = place
         except Exception as error:
             if not isinstance(error, Stop):
                 trace()
@@ -137,16 +146,17 @@ def walking(found):
     if not guest.done("clean"):
         guest.fetch(say)
         guest.install(say)
-    walked, done, reasons = [], [], []
-    for device in found:
+    walked, done, reasons = set(), [], []
+    for device, place in found.items():
         try:
-            Raw(folder(device))
-            if twin(device, walked):
+            raw = Raw(place)
+            version = raw.key, raw.firmware()[0]
+            if version in walked:
                 say(f"a second {device.name} with the same firmware needs no walk")
             else:
-                walked.append(device)
-                if not (folder(device) / "walk.done").is_file():
-                    record(device, folder(device), say)
+                walked.add(version)
+                if not (place / "walk.done").is_file():
+                    record(device, place, say)
             done.append(device)
         except (Stop, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
             reason = str(error)
@@ -177,9 +187,9 @@ def run(args):
     keep(load() | {"serials": [d.serial for d in connected if d.serial]})
     try:
         if done:
-            finish([folder(d) for d in done], args.hide)
+            finish([found[d] for d in done], args.hide)
     finally:
-        keep(load() | {"folders": [str(folder(d)) for d in found]})
+        keep(load() | {"folders": [str(place) for place in found.values()]})
     if reasons:
         raise Stop("\n\n".join(reasons))
 
@@ -194,6 +204,17 @@ def all_serials(raws):
             if serial not in found:
                 found.append(serial)
     return found
+
+
+def proposal(folders, body):
+    about = [json.loads((m / "device.json").read_text()) for m in folders]
+    title = "Devices: recordings of " + ", ".join(f"{coverage.title(playback.identity(d)[0])} {d['firmware']}" for d in about)
+    body.write_text(
+        "Recorded from real devices with `python3 -m recorder`. The devices were only read.\n\n"
+        + "\n".join(f"- `{m.relative_to(ROOT)}`: see its README" for m in folders)
+        + "\n\nSerial numbers and names are replaced. The recorder played every file back before this pull request.\n"
+        + "The coverage catalogue is generated from the public files in this commit.\n")
+    return title
 
 
 def finish(folders, hide=()):
@@ -224,36 +245,62 @@ def finish(folders, hide=()):
     each([raw.folder for raw in raws], write)
     if not made:
         raise Stop("\n\n".join(reasons))
-    about = [json.loads((m / "device.json").read_text()) for m in made.values()]
-    title = "Devices: recordings of " + ", ".join(f"{d['name']} {d['firmware']}" for d in about)
-    (LOCAL / "pull-request.md").write_text(
-        "Recorded from real devices with `python3 -m recorder`. The devices were only read.\n\n"
-        + "\n".join(f"- `{m.relative_to(ROOT)}`: see its README" for m in made.values())
-        + "\n\nSerial numbers and names are replaced. The recorder played every file back before this pull request.\n")
+    title = proposal(made.values(), LOCAL / "pull-request.md")
     (LOCAL / "names.txt").write_text("\n".join(sorted({text for m in made.values() for text in texts(m)})) + "\n")
     keep(load() | {"title": title, "serials": serials, "made": {raw: str(m.relative_to(ROOT)) for raw, m in made.items()}})
+    peers = compare.catalogue(ROOT / "fixtures")
+    batch = [peers.pop(folder.name) for folder in made.values()]
+    for item in batch:
+        if merged(ROOT / "fixtures", item.folder.name):
+            # The packer only adds missing pages to a tracked folder from this retained run.
+            print(f"{item.folder.name} — SUPPLEMENT — adding pages from this recording")
+        else:
+            result = compare.review(item, peers.values())
+            print(f"{result.name} — {result.action} — {result.reason}")
+        peers[item.folder.name] = item
     print(f"""
 Ready. Nothing is public yet. Look at these first:
   {LOCAL / 'names.txt'}   texts from your devices that are still in the files
   {' '.join(str(m.relative_to(ROOT)) for m in made.values())}
 
 Hide a text:            python3 -m recorder pack --hide "that text"
-Open the pull request:  python3 -m recorder send""")
+Open the pull request:  python3 -m recorder send
+Send a selection:       python3 -m recorder send --only FOLDER [FOLDER ...]""")
     if reasons:
         raise Stop("\n\n".join(reasons))
 
 
-def send():
+def stage_catalogue(do, own):
+    """Use the private submission index, leaving the owner's files and normal index alone."""
+    with tempfile.TemporaryDirectory(dir=LOCAL) as directory:
+        root = Path(directory) / "staged"
+        do("git", "checkout-index", "--all", f"--prefix={root}/", **own)
+        preview = Path(directory) / "catalogue.md"
+        preview.write_bytes(coverage.generate(root / "fixtures").encode())
+        blob = do("git", "hash-object", "-w", str(preview), **own)
+        do("git", "update-index", "--add", "--cacheinfo", "100644", blob, "docs/coverage.md", **own)
+
+
+def send(only=None):
     """Open the pull request from the person's own GitHub account."""
     state = load()
     if not isinstance(state.get("made"), dict) or not state["made"]:
         raise Stop("There is nothing to send yet. Run: python3 -m recorder, or python3 -m recorder pack")
     if not shutil.which("gh") or subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
         raise Stop("Install GitHub's `gh` and log in with `gh auth login`. Then run this again.")
-    made = list(state["made"].values())
+    selected = set(only or ())
+    made = [path for path in state["made"].values() if not selected or Path(path).name in selected]
+    if selected - {Path(path).name for path in made}:
+        raise Stop("Use only folder names from this recording, for example --only highflow-1017-2")
     for raw, path in state["made"].items():
+        if path not in made:
+            continue
         leaks(ROOT / path, Mask(state["serials"], state["serials"].index(Raw(Path(raw)).serial) + 1, state["hide"]))
         check(ROOT / path)
+    title, body = state["title"], LOCAL / "pull-request.md"
+    if selected:
+        body = LOCAL / "selection.md"
+        title = proposal([ROOT / path for path in made], body)
     branch = "devices/" + "-".join(Path(path).name for path in made)
 
     def do(*command, **more):
@@ -268,14 +315,15 @@ def send():
         own |= {f"GIT_{who}_NAME": login, f"GIT_{who}_EMAIL": f"{user['id']}+{login}@users.noreply.github.com"}
     do("git", "read-tree", "HEAD", **own)
     do("git", "add", "--", *made, **own)
-    commit = do("git", "commit-tree", do("git", "write-tree", **own), "-p", "HEAD", "-m", state["title"], **own)
+    stage_catalogue(do, own)
+    commit = do("git", "commit-tree", do("git", "write-tree", **own), "-p", "HEAD", "-m", title, **own)
     do("gh", "repo", "fork", UPSTREAM, "--clone=false")
     do("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "--force",
        f"https://github.com/{login}/{UPSTREAM.partition('/')[2]}.git", f"{commit}:refs/heads/{branch}")
     open_ = json.loads(do("gh", "pr", "list", "--repo", UPSTREAM, "--head", branch, "--author", login, "--json", "url"))
     print(open_[0]["url"] if open_ else
-          do("gh", "pr", "create", "--repo", UPSTREAM, "--head", f"{login}:{branch}", "--title", state["title"],
-             "--body-file", str(LOCAL / "pull-request.md")))
+          do("gh", "pr", "create", "--repo", UPSTREAM, "--head", f"{login}:{branch}", "--title", title,
+             "--body-file", str(body)))
 
 
 def status(_):
@@ -315,7 +363,8 @@ def main(argv=None):
     parser.add_argument("--no-vm", action="store_true", help="read the devices only, without Windows and the pages of its software")
     parser.add_argument("--hide", action="append", default=[], metavar="TEXT", help="mask a text in the public files")
     commands = parser.add_subparsers(dest="command")
-    for name in ("status", "look", "stop", "send"):
+    commands.add_parser("send").add_argument("--only", nargs="+", metavar="FOLDER", help="send just these recording folders")
+    for name in ("status", "look", "stop"):
         commands.add_parser(name)
     commands.add_parser("pack").add_argument("--hide", action="append", default=[], metavar="TEXT")
     clicks = commands.add_parser("click")
@@ -347,7 +396,7 @@ def main(argv=None):
         keep(load() | {"stopped": ""})
         try:
             if args.command == "send":
-                send()
+                send(args.only)
             elif args.command == "pack":
                 finish(recorded(), args.hide)
             else:

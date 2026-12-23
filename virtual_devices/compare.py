@@ -1,6 +1,7 @@
 """Offline recording review. Only overwrites and exact copies fail the comparison."""
 
 from bisect import bisect_left
+from collections import Counter
 from dataclasses import dataclass
 
 from . import recorded
@@ -59,9 +60,12 @@ def differences(new, peers):
             added.append("configuration")
             details.extend(f"{key}: {value}" for key, value in new.config.items()
                            if all(p.config.get(key) != value for p in peers))
+    reports = []
     for kind, keys in (("input", new.input_ids.difference(*(p.input_ids for p in peers))),
                        ("feature", new.features.keys() - set().union(*(p.features for p in peers)))):
-        added.extend(f"{kind} 0x{i:02x}" for i in sorted(keys))
+        reports.extend(f"{kind} 0x{i:02x}" for i in sorted(keys))
+    added.extend(reports)
+    details.append("Additional reports: " + (", ".join(reports) or "none"))
     for name, key in (("pages.jsonl", "pages"), ("settings.jsonl", "controls"), ("settings writes", "writes")):
         if getattr(new, key) > max(getattr(p, key) for p in peers):
             added.append(f"{name}: added")
@@ -93,7 +97,11 @@ def review(new, others, independent=False):
     same = [p for p in others if p.model == new.model]
     peers = [p for p in same if p.firmware == new.firmware]
     if not peers:
-        return Review(name, "KEEP", "new firmware" if same else "new model", [])
+        details = ["0 existing with this firmware",
+                   f"{new.count} status reports, {new.pages} page layouts, {new.controls} controls"]
+        if same and all(p.layout != new.layout for p in same):
+            return Review(name, "KEEP + INVESTIGATE", "new firmware and report layout", details)
+        return Review(name, "KEEP", "new firmware" if same else "new model", details)
     details, added, investigate = differences(new, peers)
     if any(new.duplicate(p) for p in peers):
         return Review(name, "BLOCK", "exact duplicate", details)
@@ -143,17 +151,36 @@ def submissions(base, root=recorded.FIXTURES):
             previous[name] = new
 
 
-def changes(base, root=recorded.FIXTURES):
+def summary(results):
+    """Markdown for the Actions summary. All labels come from the simulator."""
+    if not results:
+        return ["No recording changes."]
+    totals = Counter(result.action for result in results)
+    lines = ["## Recording review", "", " · ".join(f"**{count} {action}**" for action, count in sorted(totals.items())),
+             "", "| Recording | Recommendation | Evidence |", "|---|---|---|"]
+    for result in results:
+        lines.append(f"| `{result.name}` | **{result.action}** | {result.reason} |")
+    for result in results:
+        if result.details:
+            lines += ["", f"### `{result.name}`", ""]
+            lines.extend(f"- {line}" for line in result.details)
+    lines += ["", "Only BLOCK fails the comparison. Confirm the source before supplementing a unit."]
+    return lines
+
+
+def changes(base, root=recorded.FIXTURES, markdown=False):
     results = list(submissions(base, root))
-    lines = [line for result in results for line in result.lines()]
+    lines = summary(results) if markdown else [line for result in results for line in result.lines()]
     return lines or ["No recording changes."], any(result.action == "BLOCK" for result in results)
 
 
-def compare(folder=None, base=None, independent=False):
+def compare(folder=None, base=None, independent=False, markdown=False):
+    if markdown and folder is not None:
+        raise ValueError("--summary needs --base without a folder")
     if folder is None:
         if base is None or independent:
             raise ValueError("supply a recording folder, or --base alone to compare all changes")
-        return changes(base)
+        return changes(base, markdown=markdown)
     others = catalogue(base or recorded.FIXTURES)
     new = Recording(folder)
     old = others.get(folder.name)

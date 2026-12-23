@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest
+      - name: Verify generated documentation
+        run: python3 -m virtual_devices coverage --check
 
   recordings:
     if: github.event_name == 'pull_request'
@@ -34,6 +36,5 @@ jobs:
       - name: Compare recordings with the PR base
         shell: bash
         run: |
-          echo '## Recording coverage' >> "$GITHUB_STEP_SUMMARY"
-          python3 -m virtual_devices compare --base local/base/fixtures |
-            sed 's/^/    /' | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -m virtual_devices compare --base local/base/fixtures --summary |
+            tee -a "$GITHUB_STEP_SUMMARY"

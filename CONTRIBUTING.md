@@ -41,7 +41,10 @@ usbredir: answers the hello
 
 Check the [contribution wishlist](docs/coverage.md#what-would-help) for gaps your setup could fill. [Record it](docs/recording.md) with one command.
 The recorder reads the device, walks its pages in the Windows software and prepares the pull request.
-A pull request with a recording changes only its own folder under `fixtures/`.
+A recording PR changes the selected folders under `fixtures/` and `docs/coverage.md`.
+The recorder [lets you choose folders](docs/recording.md#choose-what-to-send) and generates the
+catalogue when you send. For a manual PR, run `python3 -m virtual_devices coverage --write`
+and include the updated document. CI verifies it with `--check`.
 Run `python3 -m virtual_devices compare fixtures/<folder>` before sending.
 [Comparing submissions](fixtures/README.md#comparing-submissions) explains when to keep a second unit
 and how to review the CI summary.

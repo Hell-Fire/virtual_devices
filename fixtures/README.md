@@ -24,12 +24,13 @@ it or `--check` to verify it. Only decoded values and fixed labels appear in the
 
 ```sh
 python3 -m virtual_devices compare fixtures/highflow-1017-2
-python3 -m virtual_devices compare --base local/base/fixtures
+python3 -m virtual_devices compare --base local/base/fixtures --summary
 ```
 
 The first command compares a folder with its peers in this checkout. The second reviews all
 recording changes against the fixtures directory of a separate base checkout. CI uses the PR base
-and writes the results to the Actions job summary. Run `check` as well to verify playback.
+and writes a table of recommendations and a comparison per folder to the Actions summary.
+The offline job separately checks that the tracked catalogue matches the public recordings. Run `check` as well to verify playback.
 
 - **KEEP** recommends keeping a new model, firmware or unit that adds coverage. The second
   high flow NEXT in [#15](https://github.com/sknowledge1/virtual_devices/pull/15) covers 32.7–32.8 l/h.

@@ -300,7 +300,7 @@ class PackTest(unittest.TestCase):
 
 
 class SendTest(unittest.TestCase):
-    def test_a_pull_request_holds_one_commit_with_only_the_recording(self):
+    def test_one_commit_contains_selected_recordings_and_their_catalogue(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -328,6 +328,8 @@ esac
         git("init", "-q")
         git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "start")
         base = git("rev-parse", "HEAD")
+        (work / "docs").mkdir()
+        (work / "docs/coverage.md").write_text("private draft")
         more = {"PATH": f"{root}:{os.environ['PATH']}", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{fork}.insteadOf",
                 "GIT_CONFIG_VALUE_0": "https://github.com/someone/virtual_devices.git"}
         with mock.patch.dict(os.environ, more), mock.patch.multiple(
@@ -338,15 +340,31 @@ esac
             command.finish(command.recorded(), ["Jos\u00e9s PC"])
             command.finish(command.recorded())
             command.send()
+            with self.assertRaisesRegex(command.Stop, "folder names"):
+                command.send(["unselected"])
+            command.send(["octo-1021-2"])
             page = work / "fixtures/octo-1021/README.md"
             page.write_text(page.read_text() + "10000-00007")
             self.assertRaisesRegex(ValueError, "private value", command.send)
-        self.assertEqual(out.getvalue().count("the pull request\n"), 2)
+        self.assertEqual(out.getvalue().count("the pull request\n"), 3)
+        self.assertEqual((work / "docs/coverage.md").read_text(), "private draft")
+        selected = "devices/octo-1021-2"
+        single = git("show", f"{selected}:docs/coverage.md", at=fork)
+        self.assertIn("octo-1021-2/", single)
+        self.assertNotIn("octo-1021/", single)
+        self.assertNotIn("private draft", single)
+        self.assertNotIn("octo-1021/", git("ls-tree", "-r", "--name-only", selected, at=fork))
+        self.assertNotIn("fixtures/octo-1021`", (local / "selection.md").read_text())
         branch = "devices/octo-1021-octo-1021-2"
         self.assertEqual(git("log", "--format=%an <%ae> %s", f"{base}..{branch}", at=fork),
                          "someone <5+someone@users.noreply.github.com> Devices: recordings of OCTO 1021, OCTO 1021")
         self.assertEqual({Path(p).parent.as_posix() for p in git("ls-tree", "-r", "--name-only", branch, at=fork).splitlines()},
-                         {"fixtures/octo-1021", "fixtures/octo-1021-2"})
+                         {"docs", "fixtures/octo-1021", "fixtures/octo-1021-2"})
+        self.assertEqual(git("ls-tree", "-r", "--name-only", branch, "--", "docs", at=fork), "docs/coverage.md")
+        both = git("show", f"{branch}:docs/coverage.md", at=fork)
+        self.assertIn("octo-1021/", both)
+        self.assertIn("octo-1021-2/", both)
+        self.assertNotIn("private draft", both)
         self.assertIn("settings.jsonl", git("ls-tree", "-r", "--name-only", branch, at=fork))
         self.assertNotIn("Jos".encode(), subprocess.run(["git", "-C", fork, "show", f"{branch}:fixtures/octo-1021/feature-03.bin"],
                                                        check=True, capture_output=True).stdout)
@@ -428,6 +446,16 @@ class DevicesTest(unittest.TestCase):
             self.assertIn(reason, stopped)
         self.assertEqual(self.run_("pack"), 0, "the recordings without pages help too")
         self.assertEqual(self.made(), ["d5next-1019", "highflow_usb-1012", "leakshield-1018", "octo-1021", "octo-1021-2"])
+
+    def test_resume_uses_the_private_usb_string_including_older_folders(self):
+        device = self.owned[0]
+        with mock.patch.object(command, "LOCAL", self.local):
+            self.assertNotEqual(command.folder(device), command.folder(device))
+            old = self.local / "f011-previous"
+            shutil.copytree(self.first / "21", old)
+            self.assertEqual(command.folder(replace(device, path=Path("other-port"))), old)
+            self.assertNotEqual(command.folder(self.owned[1]), old)
+            self.assertEqual(command.folder(replace(device, serial="")), command.folder(replace(device, serial="")))
 
     def test_without_the_virtual_machine_only_the_devices_are_needed(self):
         self.needs = ["QEMU for x86-64 with qemu-img"]

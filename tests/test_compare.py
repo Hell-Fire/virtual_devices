@@ -192,3 +192,21 @@ class Compare(unittest.TestCase):
         report = compare.compare(new)[0][-1]
         self.assertIn("hardware revision", report)
         self.assertIn("sensor or output state", report)
+
+    def test_markdown_summary_of_mixed_batch(self):
+        self.copy()
+        shutil.copytree(recorded.FIXTURES / "d5next-1027", self.current / "d5next-1027")
+        lines, blocked = compare.changes(self.base, self.current, markdown=True)
+        report = "\n".join(lines)
+        self.assertTrue(blocked)
+        for text in ("1 BLOCK", "1 KEEP", "exact duplicate", "new model", "Additional reports: none"):
+            self.assertIn(text, report)
+        self.assertNotIn("10000-00001", report)
+        self.assertNotIn("CPU Core", report)
+
+    def test_new_firmware_and_layout_need_review(self):
+        folder = self.copy(1, 1018)
+        info = recorded.about(folder)
+        info["reports"]["1"].append([3, 17, 42])
+        (folder / "device.json").write_text(json.dumps(info))
+        self.assertIn("KEEP + INVESTIGATE", self.report())
