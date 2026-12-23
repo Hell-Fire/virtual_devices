@@ -12,6 +12,39 @@ A folder is called `<model>-<firmware>`, and `<model>-<firmware>-<unit>` from th
 `serve octo:1020:2` plays the second one. The player reads model, firmware and unit from
 `device.json`, not from the folder's name.
 
+## Comparing submissions
+
+```sh
+python3 -m virtual_devices compare fixtures/highflow-1017-2
+python3 -m virtual_devices compare --base local/base/fixtures
+```
+
+The first command compares a folder with its peers in this checkout. The second reviews all
+recording changes against the fixtures directory of a separate base checkout. CI uses the PR base
+and writes the results to the Actions job summary. Run `check` as well to verify playback.
+
+- **KEEP** recommends keeping a new model, firmware or unit that adds coverage. The second
+  high flow NEXT in [#15](https://github.com/sknowledge1/virtual_devices/pull/15) covers 32.7–32.8 l/h.
+  The first in [#12](https://github.com/sknowledge1/virtual_devices/pull/12) covers 178.7–179.0 l/h.
+- **REVIEW** asks whether similar readings, changes in undecoded data or extra pages add evidence.
+  Check the source before adding files to an existing unit. A serial placeholder cannot identify hardware.
+- **BLOCK** fails the comparison for a repeated capture or an overwrite. CI protects existing files
+  including `device.json`, apart from the README. Adding missing files is allowed. An exact duplicate
+  has the same model, firmware, report layout and byte-identical captured files including status,
+  irrespective of the README, unit number or recording date.
+
+The comparison uses **seen** descriptors, settings, report IDs and extra files. It skips USB serial
+strings, name reports and display pictures when assessing coverage. Settings counts include checksum
+bytes. Timestamps and counters alone add no coverage. Changed page text alone calls for review.
+
+The [model layouts](../docs/models.md) supply the **decoded** ranges for high flow NEXT flow and
+temperatures, D5 NEXT temperature and speeds, and OCTO and QUADRO temperatures and speeds.
+OCTO also exposes its hardware word. Other readings remain **open** here. A stopped output can still
+have a fan connected. The comparison makes no claim about physical wiring.
+
+The thresholds are **assumed** for review. A range must extend beyond a peer by more than 5 l/h,
+0.5 °C or 100 rpm. A period must differ by more than both 10% and 5 ms. Similarity alone never fails CI.
+
 ## Files
 
 | File | What it holds |

@@ -30,6 +30,9 @@ def parser():
     ctl.add_argument("words", nargs="+")
     checks = commands.add_parser("check", help="play recordings and compare every answer with the files")
     checks.add_argument("paths", nargs="+", type=Path, metavar="FOLDER", help="a recording, or a file in setups/")
+    comparison = commands.add_parser("compare", help="review new recordings for duplicates and coverage")
+    comparison.add_argument("folder", nargs="?", type=Path, help="one recording, or omit to review all changes against --base")
+    comparison.add_argument("--base", type=Path, help="fixtures directory to compare against")
     verify = commands.add_parser("verify", help="check the simulator against a Coldplate source tree")
     verify.add_argument("coldplate", type=Path)
     return cli
@@ -48,6 +51,11 @@ def main(argv=None):
         elif args.command == "verify":
             from .contracts import verify
             print(verify(args.coldplate))
+        elif args.command == "compare":
+            from .compare import compare
+            lines, blocked = compare(args.folder, args.base)
+            print("\n".join(lines))
+            return int(blocked)
         elif args.command == "check":
             from .check import check, check_setup
             failed = 0

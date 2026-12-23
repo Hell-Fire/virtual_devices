@@ -42,5 +42,8 @@ usbredir: answers the hello
 Own a device that is modelled from reports only? [Record it](docs/recording.md) with one command.
 The recorder reads the device, walks its pages in the Windows software and prepares the pull request.
 A pull request with a recording changes only its own folder under `fixtures/`.
+Run `python3 -m virtual_devices compare fixtures/<folder>` before sending.
+[Comparing submissions](fixtures/README.md#comparing-submissions) explains when to keep a second unit
+and how to review the CI summary.
 
 For anything else about a device, open an issue in [Coldplate's issues](https://github.com/sknowledge1/Coldplate/issues).
