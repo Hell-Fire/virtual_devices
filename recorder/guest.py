@@ -27,6 +27,9 @@ DOWNLOADS = {
     vm.PAYLOAD / "setup.exe":
         "https://aquacomputer.de/software.html?file=tl_files/aquacomputer/downloads/aquasuite/aquasuite_setup.exe",
 }
+# Older versions of the device software need an older .NET. The setup only asks for it.
+RUNTIMES = {vm.PAYLOAD / f"dotnet{n}-desktop.exe": f"https://aka.ms/dotnet/{n}.0/windowsdesktop-runtime-win-x64.exe"
+            for n in (8, 7)}
 MEMORY_MB, DISK_GB = 5120, 45
 vm.SCREEN = 1920, 1080
 
@@ -65,10 +68,10 @@ def missing():
     return needs
 
 
-def fetch(say):
+def fetch(say, files=DOWNLOADS):
     vm.PAYLOAD.mkdir(parents=True, exist_ok=True)
     vm.LOCAL.chmod(0o700)
-    for path, url in DOWNLOADS.items():
+    for path, url in files.items():
         if path.is_file():
             continue
         part = path.with_name(path.name + ".part")
@@ -154,6 +157,22 @@ class Guest:
             self.detach()
         finally:
             vm.stop(None)
+
+    def add_runtimes(self):
+        """Install the older .NET versions here and not with Windows, so that a guest from an earlier run gets them too.
+        Windows' SSH server sometimes needs a second try. The newest device software does without them, so go on if one fails."""
+        self.say("adding older .NET versions to Windows, a few minutes")
+        for path in RUNTIMES:
+            for attempt in range(3):
+                try:
+                    vm.scp(path, f"{vm.USER}@127.0.0.1:C:/vocto/{path.name}")
+                    vm.guest(f"$p = Start-Process C:\\vocto\\{path.name} -ArgumentList '/install /quiet /norestart' -Wait -PassThru\n"
+                             "if ($p.ExitCode -notin 0, 3010) { exit 1 }")
+                    break
+                except subprocess.CalledProcessError:
+                    time.sleep(5)
+            else:
+                self.say(f"{path.name} did not install; going on without it")
 
     def attach(self, bridge):
         self.bridge, self.clock = bridge, RealClock()

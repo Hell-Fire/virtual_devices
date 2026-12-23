@@ -601,6 +601,28 @@ class WalkTest(unittest.TestCase):
 
 
 class SetupTest(unittest.TestCase):
+    def test_a_guest_from_an_earlier_run_gets_the_older_runtimes_before_the_setup(self):
+        from recorder import guest
+        order, said = [], []
+        refused = subprocess.CalledProcessError(255, "scp")
+
+        def run(command):
+            order.append(next(n for n in ("dotnet8", "dotnet7") if n in command))
+            if "dotnet7" in command:
+                raise subprocess.CalledProcessError(1, "ssh")
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch("time.sleep"), \
+                mock.patch.multiple(guest, ports=mock.DEFAULT, Screen=mock.DEFAULT), \
+                mock.patch.multiple(guest.vm, running=lambda: False, boot=mock.DEFAULT, wait_ssh=lambda s: True, stop=mock.DEFAULT,
+                                    revert=lambda a: order.append(a.name), scp=mock.Mock(side_effect=[refused] + [None] * 4), guest=run), \
+                mock.patch.object(guest.Guest, "attach", lambda *_: order.append("attach")), \
+                mock.patch.multiple(session, Usb=mock.MagicMock(), Source=mock.DEFAULT, Bridge=mock.Mock(return_value=mock.Mock(errors=[])),
+                                    fetch=lambda say, files: order.append(sorted(p.name for p in files)),
+                                    set_up=lambda *_: order.append("setup"), ready=lambda *_: ("", [])):
+            self.assertRaisesRegex(Stop, "locked", session.record, OCTO, Path(folder), said.append)
+        self.assertEqual(order, [["dotnet7-desktop.exe", "dotnet8-desktop.exe"], "clean", "dotnet8", *["dotnet7"] * 3, "attach", "setup"])
+        self.assertEqual(said, ["adding older .NET versions to Windows, a few minutes", "dotnet7-desktop.exe did not install; going on without it"])
+
     def test_every_page_of_the_makers_wizard_goes_on(self):
         def window(name, *buttons):
             return [{"d": 0, "w": 0, "type": "Window", "class": "#32770", "id": "", "name": name, "on": True}] + [

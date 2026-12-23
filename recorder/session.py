@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from . import Stop
 from .bridge import Bridge, Source
-from .guest import Guest, vm
+from .guest import RUNTIMES, Guest, fetch, vm
 from .usbfs import Usb
 from .walk import SAVE, Gone, Walker, dump_json, words
 
@@ -159,6 +159,7 @@ def ready(screen, folder, say):
 
 def record(found, folder, say):
     """Install, open and walk one device. Writes walk.json, and walk.done when it is whole."""
+    fetch(say, RUNTIMES)
     vm.revert(SimpleNamespace(name="clean"))
     with Usb(found) as usb:
         stay(Source(usb), found.name, folder, say)
@@ -169,6 +170,7 @@ def stay(source, model, folder, say):
     bridge.run()
     try:
         with Guest(folder, say, online=True) as guest:
+            guest.add_runtimes()
             guest.attach(bridge)
             screen = guest.screen.open()
             time.sleep(8)

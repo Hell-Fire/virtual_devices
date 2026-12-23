@@ -31,6 +31,7 @@ They are Microsoft's evaluation ISO and, in `payload/`, these installers:
 - the Windows software's installer
 
 Setup also installs `dotnet7-desktop.exe` and `dotnet8-desktop.exe` when supplied.
+Older versions of the Windows software need one of them. The recorder adds both before each setup.
 The unattended setup files contain the guest password, so keep the directory private.
 Start the simulator with a usbredir port first ([Getting started](getting-started.md)).
 
