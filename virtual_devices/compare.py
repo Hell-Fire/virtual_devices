@@ -1,198 +1,170 @@
-"""Offline review of a recording against the other units. See fixtures/README.md for limits and evidence."""
+"""Offline recording review. Only overwrites and exact copies fail the comparison."""
 
-import re
+from bisect import bisect_left
+from dataclasses import dataclass
 
-from devices.octo.reports import FAN_BASES, STATUS_HARDWARE, STATUS_TEMPERATURES, u16
 from . import recorded
-from .families import DISPLAY
+from .evidence import Recording, catalogue
 
 
-# Decoded as in devices/<model>. Tolerances are review heuristics, not sensor specifications.
-# (label, offset, divisor, unit, tolerance in raw counts)
-def temperatures(start, count):
-    return [(f"Temperature {i + 1}", start + 2 * i, 100, "°C", 50) for i in range(count)]
+@dataclass
+class Review:
+    name: str
+    action: str
+    reason: str
+    details: list
+
+    def lines(self):
+        return [self.name, *self.details, f"{self.action} — {self.reason}"]
 
 
-def speeds(bases):
-    return [(f"Output {i + 1}", base + 8, 1, "rpm", 100) for i, base in enumerate(bases)]
+def extends(field, samples, peers):
+    """Use the union of observed samples. Two distant recordings leave a gap between them."""
+    known = sorted(set().union(*(p.samples.get(field, set()) for p in peers)) - {None})
+    for value in samples - {None}:
+        index = bisect_left(known, value - field.tolerance)
+        if index == len(known) or known[index] > value + field.tolerance:
+            return True
+    return False
 
 
-FIELDS = {
-    "highflow": [("Flow", 0x51, 10, "l/h", 50), ("Water", 0x55, 100, "°C", 50),
-                 ("External probe", 0x57, 100, "°C", 50)],
-    "octo": temperatures(STATUS_TEMPERATURES, 4) + speeds(FAN_BASES),
-    "quadro": temperatures(0x34, 4) + speeds(range(0x70, 0x70 + 4 * 13, 13)),
-    "d5next": [("Water", 0x57, 100, "°C", 50), ("Fan", 0x67, 1, "rpm", 100), ("Pump", 0x74, 1, "rpm", 100)],
-}
-EXTRAS = ("pages.jsonl", "settings.jsonl", "session.json", "reactions.jsonl")
+def conflicts(new, peers):
+    for key, answers in new.outcomes.items():
+        prior = set().union(*(p.outcomes.get(key, set()) for p in peers))
+        for answer, read in answers:
+            for other, back in prior | answers:
+                if (answer != other and "none" not in (answer, other)) or (
+                        read is not None and back is not None and read != back):
+                    return True
+    return False
 
 
-def readings(model, stream):
-    result = {}
-    if model == "octo" and stream and len(stream[0][1]) >= STATUS_HARDWARE + 2:
-        result["Hardware"] = (u16(stream[0][1], STATUS_HARDWARE),)
-    for label, offset, divisor, unit, tolerance in FIELDS.get(model, ()):
-        words = [int.from_bytes(data[offset:offset + 2], "big", signed=unit == "°C")
-                 for _, data in stream if offset + 2 <= len(data)]
-        if words:
-            present = [v for v in words if v != 0x7fff]
-            result[label] = (min(present), max(present), divisor, unit, tolerance) if present else ()
-    return result
-
-
-def show(value):
-    if value is None:
-        return "unknown"
-    if not value:
-        return "absent"
-    if len(value) == 1:
-        return str(value[0])
-    low, high, scale, unit, _ = value
-    span = f"{low / scale:g}" if low == high else f"{low / scale:g}–{high / scale:g}"
-    return f"{span} {unit}"
-
-
-def extends(old, new):
-    if not old or not new or len(new) == 1:
-        return old != new
-    return new[0] < old[0] - new[4] or new[1] > old[1] + new[4]
-
-
-class Recording:
-    def __init__(self, folder):
-        if not re.fullmatch(r"[a-z0-9_-]+", folder.name):
-            raise ValueError("invalid recording folder name")
-        self.folder = folder
-        self.device = d = recorded.described(self.folder)
-        self.model, self.firmware, self.unit = recorded.identity(d)
-        if type(self.unit) is not int or type(d["status"]["period_ms"]) is not int:
-            raise ValueError("expected a numeric unit and period")
-        self.files = {p.name: p.read_bytes() for p in self.folder.iterdir() if p.is_file() and p.name != "README.md"}
-        features = recorded.features(folder)
-        self.settings = features.get(d["settings"])
-        stream = list(recorded.inputs(folder))
-        self.input_ids = {data[0] for _, _, data in stream}
-        self.ranges = readings(self.model, [(at, data) for at, key, data in stream if key is None])
-        serial = self.files["usb-descriptors.bin"][16]
-        self.descriptors = {k: v for k, v in self.files.items() if k.endswith(".bin")
-                            and not k.startswith("feature-") and not (serial and k == f"string{serial}.bin")}
-        self.layout = (d["interface"], d["reports"], d["status"]["kind"], d["status"]["id"])
-        self.extra = {name: self.files[name] for name in EXTRAS if name in self.files}
-        self.other = {i: data for i, data in features.items() if i not in (DISPLAY, d["names"], d["settings"])}
-
-    def duplicate(self, old):
-        # Only identical captured files qualify. A similar operating range never blocks a submission.
-        return self.layout == old.layout and "status.jsonl" in self.files and all(
-            self.files.get(k) == old.files.get(k) for k in self.files.keys() | old.files.keys() if k != "device.json")
-
-
-def differences(old, new):
-    """Describe evidence without printing any names, arbitrary device strings or report contents."""
-    lines, novel = [], False
-    for label, before, after in (("USB descriptors", old.descriptors, new.descriptors),
-                                 ("Report layout", old.layout, new.layout)):
-        lines.append(f"{label}: " + ("same" if before == after else "different"))
-        novel |= before != after
-    a, b = old.settings, new.settings
-    if a is not None and b is not None and len(a) == len(b):
-        count = sum(x != y for x, y in zip(a, b))
-        lines.append(f"Settings: {count}/{len(b)} bytes differ")
-    elif a != b:
-        lines.append(f"Settings: {len(a or b'')} → {len(b or b'')} bytes")
+def differences(new, peers):
+    details = [f"{len(peers)} existing with this firmware"]
+    added, investigate = [], []
+    for label, key in (("USB descriptors", "descriptors"), ("Report layout", "layout")):
+        known = any(getattr(p, key) == getattr(new, key) for p in peers)
+        details.append(f"{label}: " + ("same" if known else "different"))
+        if not known:
+            investigate.append(label)
+    if new.hardware is not None and all(p.hardware != new.hardware for p in peers):
+        added.append(f"hardware revision {new.hardware}")
+    if new.settings is None:
+        details.append("Settings: missing")
     else:
-        lines.append("Settings: neither recorded")
-    novel |= b is not None and a != b
-    for report in sorted(old.input_ids ^ new.input_ids):
-        added = report in new.input_ids
-        lines.append(f"Recorded input 0x{report:02x}: " + ("added" if added else "missing"))
-        novel |= added
-    for label, before, after in (("Feature", old.other, new.other), ("Evidence", old.extra, new.extra)):
-        for key in sorted(before.keys() | after.keys()):
-            if before.get(key) != after.get(key):
-                change = "added" if key not in before else "missing" if key not in after else "changed"
-                name = f"0x{key:02x}" if isinstance(key, int) else key
-                lines.append(f"{label} {name}: {change}")
-                # Changed page text may just be a different label. Leave it for review.
-                novel |= change == "added" or (change == "changed" and label == "Feature")
-    for key in sorted(old.ranges.keys() | new.ranges.keys()):
-        before, after = old.ranges.get(key), new.ranges.get(key)
-        lines.append(f"{key}: {show(before)} → {show(after)}")
-        novel |= after is not None and extends(before, after)
-    a, b = (r.device["status"]["period_ms"] for r in (old, new))
-    lines.append(f"Period: {a} → {b} ms")
-    novel |= abs(a - b) > max(5, a * 0.1)
-    if not new.ranges:
-        lines.append("Sensor ranges: not decoded")
-    return lines, novel
+        counts = [sum(a != b for a, b in zip(p.settings, new.settings))
+                  for p in peers if p.settings and len(p.settings) == len(new.settings)]
+        details.append(f"Settings: {min(counts)}/{len(new.settings)} bytes differ" if counts else "Settings: new size")
+        if not any(new.same_settings(p) for p in peers):
+            added.append("configuration")
+            details.extend(f"{key}: {value}" for key, value in new.config.items()
+                           if all(p.config.get(key) != value for p in peers))
+    for kind, keys in (("input", new.input_ids.difference(*(p.input_ids for p in peers))),
+                       ("feature", new.features.keys() - set().union(*(p.features for p in peers)))):
+        added.extend(f"{kind} 0x{i:02x}" for i in sorted(keys))
+    for name, key in (("pages.jsonl", "pages"), ("settings.jsonl", "controls"), ("settings writes", "writes")):
+        if getattr(new, key) > max(getattr(p, key) for p in peers):
+            added.append(f"{name}: added")
+    prior = set().union(*(p.outcomes for p in peers))
+    if conflicts(new, peers):
+        investigate.append("conflicting answers to the same write")
+    elif new.outcomes.keys() - prior:
+        added.append("reactions.jsonl: added")
+    if new.states and all(new.states != p.states for p in peers):
+        added.append("sensor or output state")
+    for field, values in new.samples.items():
+        before = sorted({field.show(p.samples[field]) for p in peers if field in p.samples})
+        details.append(f"{field.label}: {', '.join(before) or 'unknown'} → {field.show(values)}")
+        if extends(field, values, peers):
+            added.append(f"{field.label} range")
+    if not new.samples:
+        details.append("Sensor ranges: not decoded")
+    periods = sorted({p.period for p in peers if p.intervals})
+    if new.intervals:
+        details.append(f"Period: {', '.join(map(str, periods)) or 'unknown'} → {new.period} ms")
+        if all(abs(new.period - ms) > max(5, ms * 0.1) for ms in periods):
+            added.append("reporting interval")
+    return details, added, investigate
 
 
-def review(new, others):
-    same = [old for old in others if old.model == new.model]
-    peers = [old for old in same if old.firmware == new.firmware]
-    lines = [f"{new.folder.name} ({len(peers)} existing with this firmware)"]
+def review(new, others, independent=False):
+    """Independence is a reviewer assertion. Never infer provenance from a serial or a match."""
+    name = new.folder.name
+    same = [p for p in others if p.model == new.model]
+    peers = [p for p in same if p.firmware == new.firmware]
     if not peers:
-        lines.append("KEEP — new firmware" if same else "KEEP — new model")
-        return lines, False
-    duplicate, novel = False, True
-    for old in peers:
-        details, added = differences(old, new)
-        lines.append(f"Against {old.folder.name}")
-        lines.extend("  " + item for item in details)
-        if new.duplicate(old):
-            lines.append("  Identical capture")
-            duplicate = True
-        novel &= added
-    if duplicate:
-        lines.append("BLOCK — exact duplicate")
-    elif novel:
-        lines.append(f"KEEP — unit {new.unit} adds coverage")
-    else:
-        lines.append("REVIEW — similar coverage or undecoded readings")
-    return lines, duplicate
+        return Review(name, "KEEP", "new firmware" if same else "new model", [])
+    details, added, investigate = differences(new, peers)
+    if any(new.duplicate(p) for p in peers):
+        return Review(name, "BLOCK", "exact duplicate", details)
+    if any(new.unit == p.unit for p in peers):
+        return Review(name, "BLOCK", "unit already in use, check for an overwrite", details)
+    if investigate:
+        return Review(name, "KEEP + INVESTIGATE", ", ".join(investigate + added), details)
+    if added:
+        return Review(name, "KEEP", f"unit {new.unit} adds " + ", ".join(added), details)
+    if not new.samples or not new.intervals:
+        return Review(name, "REVIEW", "insufficient decoded readings", details)
+    if any(i != new.device["settings"] and all(p.features.get(i) != value for p in peers)
+           for i, value in new.features.items()):
+        return Review(name, "REVIEW", "undecoded feature changes", details)
+    if independent:
+        return Review(name, "CORROBORATE", "record the independent source without another copy", details)
+    return Review(name, "SKIP", "already covered within review tolerances", details)
 
 
-def catalogue(root):
-    if not root.is_dir():
-        raise ValueError(f"missing fixtures directory {root}")
-    return {p.parent.name: Recording(p.parent) for p in sorted(root.glob("*/device.json"))}
+def existing(old, new):
+    name = old.folder.name
+    if new is None:
+        return Review(name, "BLOCK", "recording removed", [])
+    if new.files == old.files:
+        return None
+    details, added, investigate = differences(new, [old])
+    if any(new.files.get(k) != v for k, v in old.files.items()):
+        return Review(name, "BLOCK", "existing files replaced or removed", details)
+    if not added and not investigate:
+        return Review(name, "REVIEW", "check added files for useful evidence", details)
+    return Review(name, "SUPPLEMENT", "confirm this supplement came from the same recording", details + added + investigate)
 
 
-def changes(base, root=recorded.FIXTURES):
-    """Compare a PR tree to its base, including submissions with several new units."""
+def submissions(base, root=recorded.FIXTURES):
     previous, current = catalogue(base), catalogue(root)
     if not previous:
         raise ValueError("no recordings found in the base fixtures directory")
-    lines, failed = [], False
     for name, old in previous.items():
-        new = current.get(name)
-        if new is None:
-            lines.append(f"BLOCK — removed {name}")
-            failed = True
-        elif old.files != new.files:
-            replaced = any(new.files.get(k) != v for k, v in old.files.items())
-            details, _ = differences(old, new)
-            lines.extend([name, *details, "BLOCK — existing files replaced or removed" if replaced
-                          else "REVIEW — supplement, confirm it belongs to this recording"])
-            failed |= replaced
+        result = existing(old, current.get(name))
+        if result:
+            yield result
+            if result.action != "BLOCK":
+                previous[name] = current[name]
     for name, new in current.items():
         if name not in previous:
-            report, blocked = review(new, previous.values())
-            lines.extend(report)
-            failed |= blocked
+            yield review(new, previous.values())
             previous[name] = new
-    return lines or ["No recording changes."], failed
 
 
-def compare(folder=None, base=None):
+def changes(base, root=recorded.FIXTURES):
+    results = list(submissions(base, root))
+    lines = [line for result in results for line in result.lines()]
+    return lines or ["No recording changes."], any(result.action == "BLOCK" for result in results)
+
+
+def compare(folder=None, base=None, independent=False):
     if folder is None:
-        if base is None:
-            raise ValueError("compare needs a recording folder or --base")
+        if base is None or independent:
+            raise ValueError("supply a recording folder, or --base alone to compare all changes")
         return changes(base)
-    existing = catalogue(base or recorded.FIXTURES)
+    others = catalogue(base or recorded.FIXTURES)
     new = Recording(folder)
-    peers = [r for r in existing.values() if r.folder.resolve() != folder.resolve()]
-    lines, blocked = review(new, peers)
-    if not blocked and any(recorded.identity(r.device) == recorded.identity(new.device) for r in peers):
-        lines[-1] = "BLOCK — unit already in use, check for an overwrite"
-        blocked = True
-    return lines, blocked
+    old = others.get(folder.name)
+    if old and old.folder.resolve() == folder.resolve():
+        del others[folder.name]
+    elif old:
+        result = existing(old, new)
+        if result is None:
+            return ["No recording changes."], False
+        if result.action == "BLOCK":
+            result.reason = "overwrite of an existing recording"
+        return result.lines(), result.action == "BLOCK"
+    result = review(new, others.values(), independent)
+    return result.lines(), result.action == "BLOCK"

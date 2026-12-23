@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from virtual_devices import compare, recorded
+from devices.octo.reports import sealed
+from virtual_devices import compare, reactions, recorded
 from virtual_devices.__main__ import main
 
 FIRST = recorded.FIXTURES / "highflow-1017"
@@ -80,9 +81,9 @@ class Compare(unittest.TestCase):
         lines[0] = json.dumps([at + 1, data.hex()])
         path.write_text("\n".join(lines))
         report = self.report()
-        self.assertIn("REVIEW", report)
+        self.assertIn("SKIP", report)
         self.assertNotIn("private", report)
-        (new / "reactions.jsonl").write_text("private")
+        self.reaction(new, "ok")
         self.assertIn("KEEP", self.report())
         self.assertIn("reactions.jsonl: added", self.report())
 
@@ -127,3 +128,67 @@ class Compare(unittest.TestCase):
         self.assertIn("USB descriptors: different", report)
         self.assertIn("1011 → 500 ms", report)
         self.assertIn("KEEP", report)
+
+    def reaction(self, folder, answer):
+        # Synthetic answers to the same write, using the settings in #12. No device I/O.
+        step = reactions.Step("steps", 1, 0, "feature", recorded.features(folder)[3], answer, 10, None, [])
+        reactions.write(folder, [step], "test", "2026-12-23")
+
+    def test_contradiction_is_advisory(self):
+        self.reaction(self.first, "ok")
+        self.reaction(self.current / FIRST.name, "ok")
+        self.reaction(self.copy(), "refused")
+        self.assertIn("KEEP + INVESTIGATE", self.report())
+        self.assertIn("conflicting answers", self.report())
+
+    def test_settings_from_one_meter_and_readings_from_another_are_covered(self):
+        for parent in (self.base, self.current):
+            shutil.copytree(SECOND, parent / SECOND.name)
+        new = self.copy(3)
+        shutil.copyfile(SECOND / "status.jsonl", new / "status.jsonl")
+        self.assertIn("SKIP", self.report())
+        report, failed = compare.compare(new, self.base, independent=True)
+        self.assertFalse(failed)
+        self.assertIn("CORROBORATE", report[-1])
+        # A synthetic sample in the gap between the two ranges adds coverage.
+        stream = recorded.statuses(new)
+        with (new / "status.jsonl").open("w") as out:
+            for t, data in stream:
+                frame = bytearray(data)
+                frame[81:83] = (1000).to_bytes(2, "big")
+                print(json.dumps([t, frame.hex()]), file=out)
+        self.assertIn("Flow range", self.report())
+
+    def test_masked_bytes_and_dependent_checksum_are_incidental(self):
+        new = self.copy()
+        info = recorded.about(new)
+        info["changed"] = [{"report": [3, 3], "why": "name", "offset": 10, "length": 1}]
+        (new / "device.json").write_text(json.dumps(info))
+        data = bytearray(recorded.features(new)[3])
+        data[10] ^= 1
+        (new / "feature-03.bin").write_bytes(sealed(data))
+        self.assertIn("SKIP", self.report())
+
+    def test_new_report_layout_needs_investigation(self):
+        new = self.copy()
+        info = recorded.about(new)
+        info["reports"]["1"].append([3, 17, 42])
+        (new / "device.json").write_text(json.dumps(info))
+        self.assertIn("KEEP + INVESTIGATE", self.report())
+
+    def test_octos_hardware_word_and_output_state(self):
+        # Alter the hardware word and stopped output in a copy of the OCTO from #12.
+        source = recorded.FIXTURES / "octo-1020"
+        new = shutil.copytree(source, self.current / "octo-1020-2")
+        info = recorded.described(new) | {"format": 2, "unit": 2, "made_with": "test"}
+        (new / "device.json").write_text(json.dumps(info))
+        frames = recorded.statuses(new)
+        with (new / "status.jsonl").open("w") as out:
+            for t, data in frames:
+                frame = bytearray(data)
+                frame[8] ^= 1
+                frame[0xb1 + 8:0xb1 + 10] = (20).to_bytes(2, "big")
+                print(json.dumps([t, frame.hex()]), file=out)
+        report = compare.compare(new)[0][-1]
+        self.assertIn("hardware revision", report)
+        self.assertIn("sensor or output state", report)

@@ -33,6 +33,7 @@ def parser():
     comparison = commands.add_parser("compare", help="review new recordings for duplicates and coverage")
     comparison.add_argument("folder", nargs="?", type=Path, help="one recording, or omit to review all changes against --base")
     comparison.add_argument("--base", type=Path, help="fixtures directory to compare against")
+    comparison.add_argument("--independent", action="store_true", help="reviewer confirms an independent source for this folder")
     verify = commands.add_parser("verify", help="check the simulator against a Coldplate source tree")
     verify.add_argument("coldplate", type=Path)
     return cli
@@ -53,7 +54,7 @@ def main(argv=None):
             print(verify(args.coldplate))
         elif args.command == "compare":
             from .compare import compare
-            lines, blocked = compare(args.folder, args.base)
+            lines, blocked = compare(args.folder, args.base, args.independent)
             print("\n".join(lines))
             return int(blocked)
         elif args.command == "check":

@@ -26,24 +26,35 @@ and writes the results to the Actions job summary. Run `check` as well to verify
 - **KEEP** recommends keeping a new model, firmware or unit that adds coverage. The second
   high flow NEXT in [#15](https://github.com/sknowledge1/virtual_devices/pull/15) covers 32.7–32.8 l/h.
   The first in [#12](https://github.com/sknowledge1/virtual_devices/pull/12) covers 178.7–179.0 l/h.
-- **REVIEW** asks whether similar readings, changes in undecoded data or extra pages add evidence.
-  Check the source before adding files to an existing unit. A serial placeholder cannot identify hardware.
-- **BLOCK** fails the comparison for a repeated capture or an overwrite. CI protects existing files
+- **KEEP + INVESTIGATE** highlights new USB descriptors, report layouts or conflicting answers
+  and read-backs for the same test, step and write. Conditions may differ between recordings.
+- **SUPPLEMENT** proposes adding missing evidence to an unchanged recording. Verify that the
+  contributor used the same retained recording before accepting it. No unit identity is inferred.
+- **SKIP** means the other recordings together cover the decoded observations. Retain just a
+  reference to the public submission if a reviewer confirms independent evidence. For that case
+  only, pass `--independent` with a single folder to recommend **CORROBORATE**.
+- **REVIEW** means the readings or changed feature reports need interpretation.
+- **BLOCK** fails the comparison for an exact duplicate or an overwrite. CI protects existing files
   including `device.json`, apart from the README. Adding missing files is allowed. An exact duplicate
   has the same model, firmware, report layout and byte-identical captured files including status,
-  irrespective of the README, unit number or recording date.
+  irrespective of the README, unit number or recording date. All other recommendations are advisory.
 
-The comparison uses **seen** descriptors, settings, report IDs and extra files. It skips USB serial
-strings, name reports and display pictures when assessing coverage. Settings counts include checksum
-bytes. Timestamps and counters alone add no coverage. Changed page text alone calls for review.
+The comparison uses **seen** descriptors, settings, report IDs, page layouts and control counts.
+It skips USB serial strings, name reports, display pictures and marked private settings bytes for
+coverage. The raw byte count includes checksums. Valid dependent checksums, changes to labels,
+timestamps and cumulative counters alone add no coverage. Reactions compare answers and read-backs.
+Whether two devices respond differently over time remains **open**.
 
-The [model layouts](../docs/models.md) supply the **decoded** ranges for high flow NEXT flow and
-temperatures, D5 NEXT temperature and speeds, and OCTO and QUADRO temperatures and speeds.
-OCTO also exposes its hardware word. Other readings remain **open** here. A stopped output can still
-have a fan connected. The comparison makes no claim about physical wiring.
+[Model layouts](../docs/models.md) supply the **decoded** fields. Known lengths cover high flow NEXT
+flow, temperatures and quality, D5 NEXT flow, temperature and speeds, OCTO and QUADRO temperatures
+and speeds and LEAKSHIELD pressure, volume and feeds. Hardware words are available for OCTO and
+aquaero 5 and 6. Controller modes and power limits follow the same layouts as the simulator.
+A stopped output may have a fan connected. Physical wiring and undecoded fields remain **open**.
 
-The thresholds are **assumed** for review. A range must extend beyond a peer by more than 5 l/h,
-0.5 °C or 100 rpm. A period must differ by more than both 10% and 5 ms. Similarity alone never fails CI.
+The thresholds are **assumed** for review. A sample adds coverage if it is further from every
+existing sample than 5 l/h, 0.5 °C, 100 rpm, 1 percentage point, 5 mbar or 10 ml respectively.
+This preserves gaps between observed ranges. Changes in sensor availability and stopped outputs
+count separately. A period must differ by more than both 10% and 5 ms.
 
 ## Files
 
