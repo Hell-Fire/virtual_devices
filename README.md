@@ -4,6 +4,8 @@ Test [Coldplate](https://github.com/sknowledge1/Coldplate) with one virtual Aqua
 device or a whole cooling loop. Mix models, add a second controller, interrupt a save
 or reconnect one device while the others keep running.
 
+**[Recording coverage and what would help](docs/coverage.md)** · [Record your device](docs/recording.md)
+
 ![Coldplate logo beside the words Virtual Devices](docs/devices.png)
 
 | Category | Virtual device profiles |
@@ -49,10 +51,9 @@ Each model lives under [devices/](devices/).
 
 ## Add your own device
 
-Only the OCTO is modelled from a real unit so far. A high flow NEXT, a VISION and an OCTO with
-firmware 1020 play back [what a real unit said](fixtures/README.md). If you own another device, one
-command records it and prepares a pull request. The device is only read. See
-[Record your device](docs/recording.md).
+Start with the [contribution wishlist](docs/coverage.md#what-would-help). Another unit can add
+a missing configuration, an operating range or a firmware revision. The recorder only reads
+the device. See [Record your device](docs/recording.md).
 
 ```sh
 python3 -m recorder           # with the pages of the Windows software, in a virtual machine

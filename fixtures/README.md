@@ -12,6 +12,14 @@ A folder is called `<model>-<firmware>`, and `<model>-<firmware>-<unit>` from th
 `serve octo:1020:2` plays the second one. The player reads model, firmware and unit from
 `device.json`, not from the folder's name.
 
+## Coverage catalogue
+
+[Recording coverage](../docs/coverage.md) groups the available evidence by model, firmware and
+unit. The wishlist gives priority to first recordings, missing reports, pages and probe states.
+Its 50–150 l/h high flow NEXT band is an **assumed** example inside the observed gap.
+Run `python3 -m virtual_devices coverage` to preview the document, add `--write` to regenerate
+it or `--check` to verify it. Only decoded values and fixed labels appear in the generated text.
+
 ## Comparing submissions
 
 ```sh

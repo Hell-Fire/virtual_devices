@@ -30,6 +30,10 @@ def parser():
     ctl.add_argument("words", nargs="+")
     checks = commands.add_parser("check", help="play recordings and compare every answer with the files")
     checks.add_argument("paths", nargs="+", type=Path, metavar="FOLDER", help="a recording, or a file in setups/")
+    coverage = commands.add_parser("coverage", help="show the recorded units and contribution wishlist")
+    destination = coverage.add_mutually_exclusive_group()
+    destination.add_argument("--write", action="store_true", help="regenerate docs/coverage.md")
+    destination.add_argument("--check", action="store_true", help="check docs/coverage.md is current")
     comparison = commands.add_parser("compare", help="review new recordings for duplicates and coverage")
     comparison.add_argument("folder", nargs="?", type=Path, help="one recording, or omit to review all changes against --base")
     comparison.add_argument("--base", type=Path, help="fixtures directory to compare against")
@@ -52,6 +56,9 @@ def main(argv=None):
         elif args.command == "verify":
             from .contracts import verify
             print(verify(args.coldplate))
+        elif args.command == "coverage":
+            from .coverage import run
+            return run(args.write, args.check)
         elif args.command == "compare":
             from .compare import compare
             lines, blocked = compare(args.folder, args.base, args.independent)

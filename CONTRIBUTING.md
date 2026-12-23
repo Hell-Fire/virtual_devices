@@ -39,7 +39,7 @@ usbredir: answers the hello
 
 ## Device data
 
-Own a device that is modelled from reports only? [Record it](docs/recording.md) with one command.
+Check the [contribution wishlist](docs/coverage.md#what-would-help) for gaps your setup could fill. [Record it](docs/recording.md) with one command.
 The recorder reads the device, walks its pages in the Windows software and prepares the pull request.
 A pull request with a recording changes only its own folder under `fixtures/`.
 Run `python3 -m virtual_devices compare fixtures/<folder>` before sending.

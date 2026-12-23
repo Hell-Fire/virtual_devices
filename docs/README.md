@@ -20,6 +20,7 @@ This page lists every document in virtual_devices and what you find in each.
 
 | Page | What you find |
 |---|---|
+| [Recording coverage](coverage.md) | Public recordings, observed ranges, missing evidence and contribution priorities |
 | [Record your device](recording.md) | One command that makes a virtual copy of a device you own, and what a pull request with it holds |
 | [Recorded devices](../fixtures/README.md) | The files of a recording and of a setup, key by key |
 
