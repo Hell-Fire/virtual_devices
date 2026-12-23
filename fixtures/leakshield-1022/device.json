@@ -1,0 +1,16 @@
+{
+  "name": "LEAKSHIELD",
+  "product": 61460,
+  "firmware": 1022,
+  "interface": 1,
+  "reports": {
+    "1": [[1, 1, 837], [2, 2, 11], [3, 3, 750], [3, 5, 1028], [3, 8, 3091]],
+    "2": [[1, 1, 9], [1, 2, 3], [1, 3, 2]]
+  },
+  "firmware_offset": 13,
+  "serial_offset": 3,
+  "save_kind": "output",
+  "software": "",
+  "recorded": "2026-12-23",
+  "statuses": 241
+}

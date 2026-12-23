@@ -1,0 +1,15 @@
+{
+  "name": "D5 NEXT",
+  "product": 61454,
+  "firmware": 1027,
+  "interface": 1,
+  "reports": {
+    "1": [[1, 1, 162], [2, 2, 11], [3, 3, 809], [3, 8, 773], [3, 12, 1025]]
+  },
+  "firmware_offset": 13,
+  "serial_offset": 3,
+  "save_kind": "output",
+  "software": "X.96",
+  "recorded": "2026-12-23",
+  "statuses": 121
+}
