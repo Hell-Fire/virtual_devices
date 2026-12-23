@@ -14,6 +14,8 @@ python3 -m unittest
 
 The device runs on an injectable clock, so tests step time instead of sleeping.
 `tests/test_integration.py` runs a whole host session through each transport.
+`tests/test_check.py` plays every [recorded device](../fixtures/README.md) and compares each answer with its files.
+To check one folder alone, run `python3 -m virtual_devices check fixtures/<folder>`.
 
 ## Offline replay
 

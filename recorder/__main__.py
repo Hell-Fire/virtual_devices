@@ -1,6 +1,7 @@
 """One command records your Aqua Computer devices. Run it again after every stop: it goes on where it was.
 
   python3 -m recorder            do the next steps, until a person is needed or all is done
+  python3 -m recorder --no-vm    read the devices only, about two minutes each, without Windows and its pages
   python3 -m recorder status     where it stands, in a few lines
   python3 -m recorder look       save the guest's screen as local/recorder/screen.png
   python3 -m recorder click X Y  click there (with the guest running)
@@ -25,7 +26,8 @@ import traceback
 from pathlib import Path
 
 from . import LOCAL, ROOT, Stop
-from .pack import Mask, check, leaks, pack, serial_of, typed
+from .mask import Mask
+from .pack import Raw, check, leaks, pack, texts
 from .read import read
 from .usbfs import Usb, find
 
@@ -41,6 +43,13 @@ TERMS = """Before it starts, please agree to these points. Then run: python3 -m 
 - Each device is lent to the virtual machine for a while. Your pump and fans keep their settings,
   but Linux programs cannot reach that device meanwhile. Stop fan programs that need it.
   A fan that follows a software sensor runs at its fallback power until the device is back.
+- Nothing is uploaded. You decide about the pull request at the end."""
+READ_TERMS = """Before it starts, please agree to these points. Then run: python3 -m recorder --no-vm --agree
+
+- It reads each device for about two minutes. Nothing is written to a device.
+- Meanwhile Linux programs cannot reach that device. Your pump and fans keep their settings.
+  Stop fan programs that need it. A fan that follows a software sensor may run at its fallback
+  power until the device is back.
 - Nothing is uploaded. You decide about the pull request at the end."""
 
 
@@ -83,120 +92,169 @@ def devices():
 
 
 def twin(found, others):
-    """Two devices of one model with the same firmware need only one walk through the pages."""
-    from .bridge import FIRMWARE_AT
+    """Two devices of one model with the same firmware need only one walk through the pages. Each gets its own folder."""
     def firmware(device):
-        path = folder(device) / "input.jsonl"
-        line = path.read_text().splitlines()[0] if path.is_file() else '[0, ""]'
-        return device.product, bytes.fromhex(json.loads(line)[1])[FIRMWARE_AT:FIRMWARE_AT + 2]
+        raw = Raw(folder(device))
+        return raw.key, raw.firmware()[0]
     return next((o for o in others if firmware(o) == firmware(found)), None)
 
 
 def recorded():
-    """The folders of the last run, or of a run that ended early: one per model, a walked one first."""
-    if load().get("folders"):
-        return [Path(f) for f in load()["folders"]]
-    found = {}
-    for path in sorted(LOCAL.glob("*/read.json"), key=lambda p: not (p.parent / "walk.json").is_file()):
-        found.setdefault(path.parent.name.partition("-")[0], path.parent)
+    """The private folders of the last run, or all of a run that ended early."""
+    found = [Path(f) for f in load().get("folders", ())] or [path.parent for path in sorted(LOCAL.glob("*/read.json"))]
     if not found:
         raise Stop("There is no recording yet. Run: python3 -m recorder")
-    return list(found.values())
+    return found
 
 
-def run(args):
-    from . import guest
+def reading(connected):
+    """Read every device that has no recording yet. A device that fails does not hold up the others."""
     from .bridge import Source
-    from .session import record
-
-    state = load()
-    if args.agree:
-        state["agreed"] = True
-        keep(state)
-    if not state.get("agreed"):
-        raise Stop(TERMS)
-    needs = guest.missing()
-    if needs:
-        raise Stop("Please install or arrange first:\n- " + "\n- ".join(needs))
     found, reasons = [], []
-    for device in devices():
-        place = folder(device)
+    for device in connected:
         try:
-            if not (place / "read.json").is_file():
+            if not (folder(device) / "read.json").is_file():
                 say(f"reading {device.name}, two minutes")
                 with Usb(device) as usb:
-                    read(Source(usb), device, place)
+                    read(Source(usb), device, folder(device))
             found.append(device)
-        except Stop as reason:
-            say(f"going on without it: {reason}")
-            reasons.append(str(reason))
+        except Exception as error:
+            if not isinstance(error, Stop):
+                trace()
+            say(f"going on without {device.name}: {error}")
+            reasons.append(f"{device.name}: {error}")
     if not found:
         raise Stop("\n\n".join(reasons))
+    return found, reasons
+
+
+def walking(found):
+    """Lend each device to the Windows guest. Returns the devices that are done, and why others are not."""
+    from . import guest
+    from .session import record
     if guest.free_mb() < guest.MEMORY_MB + 700 and not guest.vm.running():
         raise Stop("Close some programs: the Windows guest needs 6 GB of free memory.")
     if not guest.done("clean"):
         guest.fetch(say)
         guest.install(say)
-    first, reasons = [], []
+    walked, done, reasons = [], [], []
     for device in found:
-        same = twin(device, first)
-        if same:
-            say(f"a second {device.name} with the same firmware needs no walk")
-            continue
-        first.append(device)
-        if not (folder(device) / "walk.done").is_file():
-            try:
-                record(device, folder(device), say)
-            except (Stop, RuntimeError, OSError, subprocess.SubprocessError) as error:
-                reason = str(error)
-                if not isinstance(error, Stop):
-                    trace()
-                    reason = "the connection to the Windows guest broke. Run this again."
-                say(f"{device.name} is not done: {reason}")
-                reasons.append(f"{device.name}: {reason}")
+        try:
+            Raw(folder(device))
+            if twin(device, walked):
+                say(f"a second {device.name} with the same firmware needs no walk")
+            else:
+                walked.append(device)
+                if not (folder(device) / "walk.done").is_file():
+                    record(device, folder(device), say)
+            done.append(device)
+        except (Stop, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+            reason = str(error)
+            if not isinstance(error, (Stop, ValueError)):
+                trace()
+                reason = "the connection to the Windows guest broke. Run this again."
+            say(f"{device.name} is not done: {reason}")
+            reasons.append(f"{device.name}: {reason}")
+    return done, reasons
+
+
+def run(args):
+    state = load()
+    agreed = "agreed_read" if args.no_vm else "agreed"
+    if args.agree:
+        state[agreed] = True
+        keep(state)
+    if not state.get(agreed) and not state.get("agreed"):
+        raise Stop(READ_TERMS if args.no_vm else TERMS)
+    if not args.no_vm:
+        from . import guest
+        if needs := guest.missing():
+            raise Stop("Please install or arrange first:\n- " + "\n- ".join(needs))
+    connected = devices()
+    found, reasons = reading(connected)
+    done, more = (found, []) if args.no_vm else walking(found)
+    reasons += more
+    keep(load() | {"serials": [d.serial for d in connected if d.serial]})
+    try:
+        if done:
+            finish([folder(d) for d in done], args.hide)
+    finally:
+        keep(load() | {"folders": [str(folder(d)) for d in found]})
     if reasons:
         raise Stop("\n\n".join(reasons))
-    finish([folder(d) for d in first], args.hide)
+
+
+def all_serials(raws):
+    """The serial numbers of every connected device: first the recorded ones in the order of the run."""
+    found = [raw.serial for raw in raws]
+    for text in load().get("serials", ()):
+        halves = text.split("-")
+        if all(half.isdecimal() and int(half) <= 0xFFFF for half in halves) and len(halves) < 3:
+            serial = "-".join(f"{int(half):05}" for half in halves).removesuffix("-00000")
+            if serial not in found:
+                found.append(serial)
+    return found
 
 
 def finish(folders, hide=()):
     """Write the public files. Names hidden once stay hidden."""
     hide = sorted({*load().get("hide", []), *hide})
-    keep(load() | {"hide": hide, "folders": [str(f) for f in folders], "made": []})
-    made = []
-    for place in folders:
-        target = pack(place, ROOT / "fixtures", hide)
+    keep(load() | {"hide": hide, "folders": [str(f) for f in folders], "made": {}})
+    raws, made, reasons = [], {}, []
+
+    def each(items, step):
+        for place in items:
+            try:
+                step(place)
+            except Exception as error:
+                if not isinstance(error, ValueError):
+                    trace()
+                say(f"{place.name} has no public folder: {error}")
+                reasons.append(f"{place}: {error}")
+
+    each(folders, lambda place: raws.append(Raw(place)))
+    serials = all_serials(raws)
+
+    def write(place):
+        target = pack(place, ROOT / "fixtures", hide, serials=serials)
         checked = check(target)
-        made.append(target)
-        say(f"{target.relative_to(ROOT)}: {checked['reports']} reports and {checked['writes']} writes play back")
-    about = [json.loads((m / "device.json").read_text()) for m in made]
+        made[str(place)] = target
+        say(f"{target.relative_to(ROOT)}: {checked.get('status reports', 0)} status reports and {checked.get('writes', 0)} writes play back")
+
+    each([raw.folder for raw in raws], write)
+    if not made:
+        raise Stop("\n\n".join(reasons))
+    about = [json.loads((m / "device.json").read_text()) for m in made.values()]
     title = "Devices: recordings of " + ", ".join(f"{d['name']} {d['firmware']}" for d in about)
     (LOCAL / "pull-request.md").write_text(
         "Recorded from real devices with `python3 -m recorder`. The devices were only read.\n\n"
-        + "\n".join(f"- `{m.relative_to(ROOT)}`: see its README" for m in made)
-        + "\n\nSerial numbers are replaced. The recorder played every file back before this pull request.\n")
-    (LOCAL / "names.txt").write_text("\n".join(sorted({text for m in made for text in typed(m)})) + "\n")
-    keep(load() | {"title": title, "made": [str(m.relative_to(ROOT)) for m in made]})
+        + "\n".join(f"- `{m.relative_to(ROOT)}`: see its README" for m in made.values())
+        + "\n\nSerial numbers and names are replaced. The recorder played every file back before this pull request.\n")
+    (LOCAL / "names.txt").write_text("\n".join(sorted({text for m in made.values() for text in texts(m)})) + "\n")
+    keep(load() | {"title": title, "serials": serials, "made": {raw: str(m.relative_to(ROOT)) for raw, m in made.items()}})
     print(f"""
-All done. Nothing is public yet. Look at these first:
-  {LOCAL / 'names.txt'}   names and texts from your devices
-  {' '.join(str(m.relative_to(ROOT)) for m in made)}
+Ready. Nothing is public yet. Look at these first:
+  {LOCAL / 'names.txt'}   texts from your devices that are still in the files
+  {' '.join(str(m.relative_to(ROOT)) for m in made.values())}
 
-Hide a name:            python3 -m recorder pack --hide "that name"
+Hide a text:            python3 -m recorder pack --hide "that text"
 Open the pull request:  python3 -m recorder send""")
+    if reasons:
+        raise Stop("\n\n".join(reasons))
 
 
 def send():
     """Open the pull request from the person's own GitHub account."""
     state = load()
-    if not state.get("made"):
-        raise Stop("There is nothing to send yet. Run: python3 -m recorder")
+    if not isinstance(state.get("made"), dict) or not state["made"]:
+        raise Stop("There is nothing to send yet. Run: python3 -m recorder, or python3 -m recorder pack")
     if not shutil.which("gh") or subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
         raise Stop("Install GitHub's `gh` and log in with `gh auth login`. Then run this again.")
-    for raw, made in zip(state["folders"], state["made"], strict=True):
-        leaks(ROOT / made, Mask(serial_of(Path(raw)), state["hide"]))
-        check(ROOT / made)
-    branch = "devices/" + "-".join(Path(m).name for m in state["made"])
+    made = list(state["made"].values())
+    for raw, path in state["made"].items():
+        leaks(ROOT / path, Mask(state["serials"], state["serials"].index(Raw(Path(raw)).serial) + 1, state["hide"]))
+        check(ROOT / path)
+    branch = "devices/" + "-".join(Path(path).name for path in made)
 
     def do(*command, **more):
         done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, env=os.environ | more)
@@ -209,7 +267,7 @@ def send():
     for who in ("AUTHOR", "COMMITTER"):
         own |= {f"GIT_{who}_NAME": login, f"GIT_{who}_EMAIL": f"{user['id']}+{login}@users.noreply.github.com"}
     do("git", "read-tree", "HEAD", **own)
-    do("git", "add", "--", *state["made"], **own)
+    do("git", "add", "--", *made, **own)
     commit = do("git", "commit-tree", do("git", "write-tree", **own), "-p", "HEAD", "-m", state["title"], **own)
     do("gh", "repo", "fork", UPSTREAM, "--clone=false")
     do("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "push", "--force",
@@ -254,7 +312,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python3 -m recorder", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--agree", action="store_true", help="agree to the points it lists at the first run")
-    parser.add_argument("--hide", action="append", default=[], metavar="TEXT", help="mask a name in the public files")
+    parser.add_argument("--no-vm", action="store_true", help="read the devices only, without Windows and the pages of its software")
+    parser.add_argument("--hide", action="append", default=[], metavar="TEXT", help="mask a text in the public files")
     commands = parser.add_subparsers(dest="command")
     for name in ("status", "look", "stop", "send"):
         commands.add_parser(name)

@@ -169,6 +169,7 @@ def delay_of(fault: dict | None) -> int:
 class Device:
     reads = FEATURE_READS
     writes = REPORT_WRITES
+    status_endpoint, answer_endpoint, packet_endpoint = INTERRUPT_IN, BULK_IN, BULK_OUT
 
     def __init__(self, clock: Clock, options: Options | None = None):
         self.options = options or Options()
@@ -431,11 +432,14 @@ class Device:
         else:
             report = self._faulted_status()
         self._last_report = report
+        self._offer(report)
+
+    def _offer(self, report: bytes) -> None:
         if self._report is None or self._report_at == 0:
             self._report, self._report_at = report, 0
         else:
             self._next_report = report
-        self._in_ready(INTERRUPT_IN)
+        self._in_ready(self.status_endpoint)
 
 
     def _endpoint_refusal(self, endpoint: int, wanted: int) -> Reply | None:
@@ -447,13 +451,13 @@ class Device:
 
     def interrupt_in(self, endpoint: int, length: int) -> Reply | None:
         with self.lock:
-            refusal = self._endpoint_refusal(endpoint, INTERRUPT_IN)
+            refusal = self._endpoint_refusal(endpoint, self.status_endpoint)
             if refusal is not None:
                 return refusal
             if self._report is None:
                 return None
             if self.faults.take("halt", "status"):
-                self.usb.halted.add(INTERRUPT_IN)
+                self.usb.halted.add(self.status_endpoint)
                 return Reply(STALL)
             report, at = self._report, self._report_at
             if at == 0:
@@ -468,13 +472,13 @@ class Device:
 
     def bulk_in(self, endpoint: int, length: int) -> Reply | None:
         with self.lock:
-            refusal = self._endpoint_refusal(endpoint, BULK_IN)
+            refusal = self._endpoint_refusal(endpoint, self.answer_endpoint)
             if refusal is not None:
                 return refusal
             if not self._answers:
                 return None
             if self.faults.take("halt", "query"):
-                self.usb.halted.add(BULK_IN)
+                self.usb.halted.add(self.answer_endpoint)
                 return Reply(STALL)
             answer = self._answers.popleft()
             reply = Reply(BABBLE, answer[:length]) if length < len(answer) else Reply(OK, answer)
@@ -485,7 +489,7 @@ class Device:
             if generation != self._generation or not self.powered:
                 return
             self._answers.append(answer)
-            self._in_ready(BULK_IN)
+            self._in_ready(self.answer_endpoint)
 
     def _write_fault(self, target: str) -> Reply | None:
         if self.faults.take("disconnect", target):
@@ -499,7 +503,7 @@ class Device:
 
     def bulk_out(self, endpoint: int, data: bytes) -> Reply:
         with self.lock:
-            refusal = self._endpoint_refusal(endpoint, BULK_OUT)
+            refusal = self._endpoint_refusal(endpoint, self.packet_endpoint)
             if refusal is not None:
                 return refusal
             data = bytes(data)
@@ -694,7 +698,7 @@ class Device:
             done = self.memory.save(data, self._now)
         if done:
             self.record(target, f"checksum {data[-2:].hex()}" if target != "save" else
-                        f"settings {self.memory.settings[-2:].hex()}")
+                        f"settings {(self.memory.settings or b'')[-2:].hex()}")
         return done
 
     def set_configuration(self, value: int) -> bool:

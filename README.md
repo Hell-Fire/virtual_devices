@@ -49,12 +49,14 @@ Each model lives under [devices/](devices/).
 
 ## Add your own device
 
-Only the OCTO is modelled from a real unit so far. If you own another device, one command
-records it and prepares a pull request. The device is only read. See
+Only the OCTO is modelled from a real unit so far. A high flow NEXT, a VISION and an OCTO with
+firmware 1020 play back [what a real unit said](fixtures/README.md). If you own another device, one
+command records it and prepares a pull request. The device is only read. See
 [Record your device](docs/recording.md).
 
 ```sh
-python3 -m recorder
+python3 -m recorder           # with the pages of the Windows software, in a virtual machine
+python3 -m recorder --no-vm   # the device only, two minutes
 ```
 
 ## Verify a change

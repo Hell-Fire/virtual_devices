@@ -73,11 +73,27 @@ the feature save used by Coldplate.
 
 ## Recorded devices
 
-A folder `fixtures/<model>-<firmware>/` with a `device.json` holds a recording of a real unit,
-made by [the recorder](recording.md). `serve <model>:<firmware>` then plays it back:
-its descriptors, its settings and its status reports are **seen**. The device accepts every
-report in a length the unit accepts and reads it back. How the unit reacts to a changed
-setting stays **open**, so the readings do not follow a write.
+A folder in [`fixtures/`](../fixtures/README.md) with a `device.json` holds a recording of a real unit,
+made by [the recorder](recording.md). `serve <model>:<firmware>` plays the first unit and
+`serve <model>:<firmware>:<unit>` another one. `python3 -m virtual_devices list` names them.
+
+| What a guest gets | Evidence |
+|---|---|
+| Descriptors, settings and every other recorded report | **Seen** on that unit |
+| Status reports on the endpoint its descriptors give: high flow NEXT and OCTO `0x83`, VISION `0x81` | **Seen** |
+| The time between them: the median of the recording, such as 500 ms for the VISION and 1010 ms for the OCTO | **Measured** |
+| After the last recorded report the first one follows again | **Assumed** |
+| Uptime, and the high flow NEXT's and VISION's other counters, count on without a jump back | Their pace is **measured** in the recording, going on is **assumed** |
+| A power cut starts the uptime again at the first recorded value | **Assumed**. A real unit starts at zero |
+| Settings and names can be written and read back, and survive a restart after the save command | Report sizes and checksum **seen**, a refused write **assumed** |
+| Packets of a kind and length the model takes are accepted | See the protocol notes of the model |
+| Software sensor values show in the status, 15 s on OCTO, 10 s on QUADRO and five minutes on LEAKSHIELD | OCTO **measured**, the others **reported** |
+
+How the unit reacts to a changed setting stays **open**, so the readings do not follow a write.
+
+`virtual_devices/families.py` holds where each model keeps its serial number, firmware, settings,
+names and save command. The places come from the protocol notes above. That a names report of
+773 bytes on the D5 NEXT, or of 3091 bytes on the LEAKSHIELD, is laid out like the known ones is **assumed**.
 
 ## Transfers
 

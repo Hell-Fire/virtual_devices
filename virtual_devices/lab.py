@@ -6,15 +6,9 @@ from contextlib import ExitStack, contextmanager
 from .clock import RealClock
 from .control import ControlServer, Simulator
 from .models import create
+from .setups import REPORTED, specs as setup_specs
 from .usbip import UsbipServer
 from .usbredir import UsbredirServer
-
-
-SETUPS = {
-    "aquabus": ("aquaero6", "quadro"),
-    "dual-pump": ("d5next", "d5next", "leakshield", "highflow"),
-    "vision-loop": ("highflow", "octo:1020", "vision"),
-}
 
 
 def port_at(first, index):
@@ -25,12 +19,21 @@ def port_at(first, index):
     return first + index
 
 
+def parse(spec):
+    """MODEL[:FIRMWARE[:UNIT]]. A recorded firmware plays the recording of its first unit unless UNIT names another."""
+    key, *numbers = spec.split(":")
+    if len(numbers) > 2 or not all(number.isdecimal() for number in numbers):
+        raise ValueError(f"{spec!r} is not MODEL[:FIRMWARE[:UNIT]]")
+    firmware, unit = [*map(int, numbers), *(None, 1)[len(numbers):]]
+    return key, firmware, unit
+
+
 @contextmanager
 def lab(directory, specs, usbredir=0, usbip=None, stopping=None, setup=None):
     if setup:
-        if specs or setup not in SETUPS:
+        if specs:
             raise ValueError("choose either a setup or individual models")
-        specs = SETUPS[setup]
+        specs = setup_specs(setup)
     if not specs or (usbredir is None and usbip is None):
         raise ValueError("choose devices and at least one transport")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -42,13 +45,12 @@ def lab(directory, specs, usbredir=0, usbip=None, stopping=None, setup=None):
         ready.unlink(missing_ok=True)
         records = []
         for index, spec in enumerate(specs):
-            key, sep, version = spec.partition(":")
-            firmware = int(version) if sep else None
+            key, firmware, unit = parse(spec)
             stem = f"{index + 1:02}-{key}"
-            if setup:
+            if setup in REPORTED:
                 stem = f"{setup}-{stem}"
             clock = RealClock()
-            device = create(clock, key, index + 1, firmware, directory / f"{stem}.json", setup)
+            device = create(clock, key, index + 1, firmware, directory / f"{stem}.json", setup, unit)
             stack.callback(device.close)
             clock.start()
             stack.callback(clock.stop)
@@ -56,6 +58,8 @@ def lab(directory, specs, usbredir=0, usbip=None, stopping=None, setup=None):
             sock = directory / f"{stem}.sock"
             record = {"model": key, "serial": device.options.serial, "firmware": device.options.firmware,
                       "control": str(sock)}
+            if "folder" in getattr(device, "model", {}):
+                record["recording"] = device.model["folder"].name
             for transport, base in ((UsbredirServer, usbredir), (UsbipServer, usbip)):
                 if base is not None:
                     server = transport(device, clock, port_at(base, index))

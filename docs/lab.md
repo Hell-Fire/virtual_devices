@@ -7,8 +7,10 @@ Start in the repository root. Keep the simulator running in the first terminal.
 python3 -m virtual_devices serve quadro:1028 quadro:1034 --usbredir 4000 --directory local/pair
 ```
 
-The version selects a synthetic report variant. It never installs firmware.
-Use `python3 -m virtual_devices list` to see the device keys. See
+The number is the firmware. It selects a [recorded device](models.md#recorded-devices) if there is one,
+else a synthetic report variant. It never installs firmware. A third number picks another recorded
+unit: `octo:1020:2` is the second OCTO with firmware 1020.
+Use `python3 -m virtual_devices list` to see the device keys, recordings and setups. See
 [models and limits](models.md) for which versions have distinct layouts.
 Each instance has its own clock, reports, simulated power and faults.
 
@@ -32,6 +34,21 @@ in the guest. Each setup keeps its own settings and sockets.
 | `dual-pump` | D5 NEXT, D5 NEXT, LEAKSHIELD, high flow NEXT |
 | `vision-loop` | high flow NEXT, OCTO 1020, VISION |
 
+A file in `setups/` adds a setup with the recorded devices of one person.
+`--setup` takes its name without `.json`. [Recorded devices](../fixtures/README.md#setups) lists its keys.
+
+## Check a recording
+
+```sh
+python3 -m virtual_devices check fixtures/octo-1020 fixtures/vision-1018
+```
+
+It checks the form of every file and the serial placeholder in every status report. Then it plays the
+folder on a simulated clock, asks for every descriptor and report, listens to the status for two rounds,
+sends the recorded writes, and compares each answer with the files. It prints how much it checked and
+ends with 1 if anything differs. It also takes a file from `setups/`.
+The unit tests run it for every recording and setup, so a pull request with a new folder is checked too.
+
 ## Connecting
 
 Add these arguments to an isolated QEMU guest with a free USB controller slot.
@@ -50,7 +67,7 @@ inside the guest. A device can have only one active USB client across both trans
 
 Port zero assigns free ports. With no transport option the lab uses
 `--usbredir 0`. Read the printed JSON or `local/pair/ready.json` for actual ports,
-serials and control sockets. The file appears after all listeners start.
+serials and control sockets. `recording` names the folder a device plays. The file appears after all listeners start.
 Keep a separate directory for each topology. A second lab cannot take over a live directory.
 
 ## Faults and power
@@ -78,9 +95,9 @@ Faults require the corresponding report or operation.
 Prepare the [Fedora guest](linux-guest.md) once, including its seed ISO.
 Run `python3 -m vm.check_devices` to check the catalogue in groups of seven,
 including a duplicate QUADRO. To check a smaller group use
-`python3 -m vm.check_devices aquaero5 aquaero6`. The check boots temporary disk
+`python3 -m vm.check_devices aquaero5 aquaero6`, or `octo:1020 vision:1018` for recorded ones. The check boots temporary disk
 overlays with restricted networking. It compares each USB serial and product ID,
-then checks the report ID and size through the guest's hidraw device files.
+then checks the report ID, the size and the time between six reports through the guest's hidraw device files.
 An identification-only profile prints zero bytes. The overlays are discarded.
 
 ## Compare with Coldplate
