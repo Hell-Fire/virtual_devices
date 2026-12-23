@@ -1,20 +1,14 @@
 # LEAKSHIELD, firmware 1022
 
 **Seen** on a real device on 2026-12-23, recorded with `python3 -m recorder`.
-The serial number is replaced by `10000-00001`.
+The serial number is replaced by `10000-00001`. Names of fans, sensors and profiles are replaced by `Name1` and so on.
 
 | File | What it holds |
 |---|---|
-| `device.json` | Product ID, firmware, report sizes |
+| `device.json` | Model, firmware, unit, report sizes and places, and what was replaced or left out |
 | `usb-descriptors.bin`, `hid-report-descriptor-*.bin`, `string*.bin`, `bos.bin`, `msos20.bin` | What the device told the USB host |
-| `feature-*.bin` | Its settings, names and display reports, as read |
+| `feature-*.bin` | Its settings, names and other feature reports, as read |
 | `status.jsonl` | 241 status reports: the first whole, then the bytes that changed |
-| `pages.jsonl` | The Windows software's pages and dialogs. A line `{"page": …}` starts a layout: `of` is the entry chosen in its list, `after` the button pressed before. Then one line per thing: kind, text, x, y, width, height, state |
-| `settings.jsonl` | What each control does: the bytes it changed, its limits, what it shows or hides |
-| `session.json` | What the software asked when it opened the device, commands it sent, controls left alone |
 
-Pages: none. Controls used: 0, of which 0 changed the settings or names. Failed: 0.
-Pages left unfinished: none.
-Windows software: not run.
-
-The writes in `settings.jsonl` went to a copy in the recorder. How the device reacts to them is **open**.
+Repacked from the serial-masked recording in [#15](https://github.com/sknowledge1/virtual_devices/pull/15).
+Feature 0x05 was absent from the original recording. The picture in feature 0x08 is blanked.

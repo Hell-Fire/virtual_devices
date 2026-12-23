@@ -16,14 +16,16 @@ CATALOG = (
 )
 
 
-def profile(key, firmware=None, setup=None):
+def profile(key, firmware=None, setup=None, unit=1):
     if key not in CATALOG:
         raise ValueError(f"unknown model {key!r}, see list")
     if firmware is not None and not 0 <= firmware <= 65535:
         raise ValueError("firmware must fit in two bytes")
-    folder = recorded.find(key, firmware) if firmware is not None else None
+    folder = recorded.find(key, firmware, unit) if firmware is not None else None
     if folder:
-        return dict(recorded.build(folder), key=key)
+        return recorded.build(folder)
+    if unit != 1:
+        raise ValueError(f"there is no recording of unit {unit} of {key} {firmware}")
     module = import_module(f"devices.{key}")
     model = dict(module.build(firmware), key=key, update=getattr(module, "update", None))
     if setup and hasattr(module, "configure"):
@@ -33,16 +35,18 @@ def profile(key, firmware=None, setup=None):
     return model
 
 
-def create(clock, key, number=1, firmware=None, path=None, setup=None):
-    model = profile(key, firmware, setup)
+def create(clock, key, number=1, firmware=None, path=None, setup=None, unit=1):
+    model = profile(key, firmware, setup, unit)
     serial = f"{9999 + number:05}-00000" if model.get("serial_size") == 2 else f"10000-{number:05}"
     options = Options(firmware=model["firmware"], serial=serial)
-    if key == "octo":
-        if "folder" not in model:
-            options.state_path = path
-            return Device(clock, options)
+    if "folder" in model:
+        from .playback import RecordedDevice
         if path is not None:
-            path = path.with_stem(f"{path.stem}-{firmware}")
+            path = path.with_stem(path.stem.removesuffix(key) + recorded.folder_name(key, firmware, unit))
+        return RecordedDevice(clock, options, model, path)
+    if key == "octo":
+        options.state_path = path
+        return Device(clock, options)
     return ReportDevice(clock, options, model, path)
 
 
@@ -57,7 +61,8 @@ def report_map(model):
             reads[key] = name
             writes[key] = "write-" + name
     if model.get("save"):
-        writes[3 if model["save_kind"] == "feature" else 2, model["save"][0]] = "save"
+        for kind in model.get("save_kinds") or [model["save_kind"]]:
+            writes[3 if kind == "feature" else 2, model["save"][0]] = "save"
     return reads, {} if model.get("snapshot") else writes
 
 
@@ -160,7 +165,7 @@ class ReportMemory:
     def valid(self, name, data):
         template = self.model.get(name)
         return bool(template and len(data) == len(template) and data[:3] == template[:3]
-                    and (self.model["checksum"] == "none" or checksum_ok(data)))
+                    and (self.model["checksum"] == "none" or checksum_ok(data) or not checksum_ok(template)))
 
     def accepts_settings(self, data):
         return self.valid("settings", data)
@@ -210,13 +215,16 @@ class ReportDevice(Device):
         if self.model["status"] and not self.model.get("status_feature"):
             super()._send_status()
 
+    def _read(self, report):
+        if self.model["update"]:
+            frames = (self.memory.settings, self.memory.names, self.memory.sensors)
+            self.model["update"](report, {f[0]: f for f in frames if f}, self.now_ms - self.memory.since)
+
     def status_report(self, serial=None, firmware=None):
         with self.lock:
             m = self.model
             buf = bytearray(m["status"])
-            if m["update"]:
-                frames = (self.memory.settings, self.memory.names, self.memory.sensors)
-                m["update"](buf, {f[0]: f for f in frames if f}, self.now_ms - self.memory.since)
+            self._read(buf)
             if "boot_offset" in m:
                 offset, size = m["boot_offset"], m["boot_size"]
                 buf[offset:offset + size] = self.memory.starts().to_bytes(size, m["byteorder"])

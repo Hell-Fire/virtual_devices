@@ -23,9 +23,15 @@ Coldplate's earlier fake OCTO, [audited in the specs](spec/existing-fake.md), is
 
 ```text
 virtual_devices/
-  __main__.py     list, serve, ctl, verify
+  __main__.py     list, serve, check, ctl, verify
   lab.py          ports, control sockets and lifetime for a set of devices
+  setups.py       devices that are served together
   models.py       synthetic descriptors, report routing and storage
+  families.py     where each model keeps serial, firmware, settings, names, counters
+  recorded.py     reads a folder in fixtures/
+  playback.py     RecordedDevice: plays it
+  reactions.py    reads and writes reactions.jsonl
+  check.py        compares a recording with what the player answers
   contracts.py    independent checks against Coldplate definitions
   clock.py        Clock, ManualClock, RealClock, Timer
   descriptors.py  Setup, Reply, UsbState, Descriptors: every EP0 answer but HID reports
@@ -44,6 +50,14 @@ devices/octo/
   device.py       Options, Faults, Listener, Device: the USB-level facade
   __main__.py     original OCTO command line
 virtual_octo/     compatibility imports and entry point
+recorder/
+  __main__.py     the one command, its steps and the pull request
+  usbfs.py        reads a real device; has no call that writes
+  read.py         everything a device tells about itself, into a private folder
+  mask.py         the rules for serial numbers, names and private words
+  pack.py         a private folder into a public one
+  bridge.py, guest.py, screen.py, session.py, walk.py   the Windows guest and its pages
+setups/*.json     the recorded devices of one person
 tests/test_*.py   python3 -m unittest
 ```
 

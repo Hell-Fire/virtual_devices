@@ -13,11 +13,9 @@ from virtual_devices.descriptors import (
     BOS, CONFIGURATION, DEVICE, ERROR, GET_DESCRIPTOR, GET_STATUS, HID, HID_GET_REPORT, HID_REPORT, HID_SET_REPORT,
     INTERFACE, OK, STALL, STRING, Descriptors, Reply, Setup,
 )
+from virtual_devices.families import family, model_of
 from .usbfs import FEATURE, INPUT, OUTPUT, parts, reports
 
-DISPLAY = 0x0C
-STATUS, SETTINGS, NAMES = 0x01, 0x03, 0x08
-FIRMWARE_AT = 13
 MS_OS_20 = 7
 CAPABILITY_20 = bytes.fromhex("df60ddd8 8945 c74c 9cd2 659d9e648a9f")
 
@@ -116,8 +114,9 @@ class Bridge:
         self.waiting = {}
         self._stop = threading.Event()
         self._threads = []
+        known = family(model_of(int.from_bytes(source.usb.device[10:12], "little")))
         for interface, id_, length in source.features():
-            if id_ in (SETTINGS, NAMES):
+            if id_ in (known.settings, known.names):
                 self.original[id_] = source.report(FEATURE, id_, interface, length)
         self.copies.update(self.original)
 

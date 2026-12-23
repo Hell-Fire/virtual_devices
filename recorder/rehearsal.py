@@ -11,9 +11,9 @@ from virtual_devices.models import create
 class VirtualUsb:
     """Answers like `usbfs.Usb`, from a model of this repository. Notes every write it is asked for."""
 
-    def __init__(self, key="octo", number=1):
+    def __init__(self, key="octo", number=1, firmware=None):
         self.clock = RealClock()
-        self.model = create(self.clock, key, number)
+        self.model = create(self.clock, key, number, firmware)
         self.device, self.configuration = self.model.descriptors.device, self.model.descriptors.configuration
         self.written = []
         self.ready = queue.Queue()

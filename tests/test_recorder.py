@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -9,20 +10,24 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from devices.octo import fixture
-from devices.octo.reports import SAVE_REPORT, sealed
+from devices.octo.reports import SAVE_REPORT, checksum_ok, sealed
 from recorder import Stop, __main__ as command, session
 from recorder.bridge import Bridge, Source
-from recorder.pack import SERIAL, check, pack
+from recorder.pack import check, pack, texts
 from recorder.read import read
 from recorder.rehearsal import VirtualUsb
 from recorder.session import earlier, offers
 from recorder.usbfs import Found, Usb, reports
 from recorder.walk import Walker, controls, difference
 from virtual_devices import recorded
+from virtual_devices.descriptors import string_descriptor
+from virtual_devices.models import CATALOG, profile
 from virtual_devices.recorded import FIXTURES
 
 OCTO = Found(Path("/nowhere"), 0xF011, "OCTO", Path("/nowhere"))
@@ -114,85 +119,184 @@ class UsbTest(unittest.TestCase):
                          {(1, 1): 327, (2, 2): 11, (3, 3): 1631, (3, 8): 1013})
 
 
+def record(folder, key="octo", number=7, firmware=None, seconds=0.3):
+    """Read a virtual device into a private folder, as the recorder reads a real one."""
+    with VirtualUsb(key, number, firmware) as usb:
+        model = getattr(usb.model, "model", {"pid": 0xF011, "name": "OCTO"})
+        read(Source(usb), Found(Path("/nowhere"), model["pid"], model["name"], Path("/nowhere")), folder, seconds)
+        return usb.written
+
+
 class PackTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.first = Path(folder.name)
+        record(cls.first / "raw")
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        self.raw = self.root / "raw"
-        with VirtualUsb("octo", 7) as usb:
-            read(Source(usb), OCTO, self.raw, 0.3)
+        self.raw, self.out = self.root / "raw", self.root / "out"
+        shutil.copytree(self.first / "raw", self.raw)
 
-    def test_a_recording_plays_back_without_the_serial(self):
+    def about(self, folder):
+        return json.loads((folder / "device.json").read_text())
+
+    def names(self, *texts, place=None):
+        path = (place or self.raw) / "feature-08.bin"
+        names = bytearray(path.read_bytes())
+        for number, text in enumerate(texts):
+            names[3 + 24 * number:27 + 24 * number] = text.ljust(24, b"\0")
+        path.write_bytes(sealed(bytes(names)))
+
+    def test_a_recording_plays_back_without_the_serial_and_the_names(self):
+        self.names(b"Rad of Zo\xc3\xab", b"", b"Pump")
         base = (self.raw / "feature-03.bin").read_bytes()
         old, new = base[88:90].hex(), "0064"
         (self.raw / "walk.json").write_text(json.dumps({
             "software": "X.96", "save_kind": "output", "opening": [], "commands": {}, "corrections": {}, "skipped": [],
-            "pages": [{"name": "System", "rows": [["text", "10000-00007", 1, 2, 3, 4]]}], "dialogs": [],
-            "controls": [{"page": "Fans", "kind": "number", "section": "Fan setup", "label": "Name of 10000-00007",
-                          "steps": [{"to": "100", "bytes": {"3": [[88, old, new]]}}]}]}))
-        made = pack(self.raw, self.root / "out")
+            "pages": [{"name": "Fans", "of": "Rad of Zo\u00eb", "rows": [["text", "10000-00007", 1, 2, 3, 4], ["text", "Pump", 1, 2, 3, 4]]}],
+            "dialogs": [],
+            "controls": [{"page": "Fans", "of": "Rad of Zo\u00eb", "kind": "text", "section": "Fan setup", "label": "Name",
+                          "from": "Rad of Zo\u00eb", "steps": [
+                              {"to": "Test", "bytes": {"8": [[7, b"of Zo\xc3\xab".hex(), b"st\0\0\0\0\0".hex()]]}},
+                              {"to": "100", "bytes": {"3": [[88, old, new]]}}]}]}))
+        made = pack(self.raw, self.out)
         self.assertEqual(made.name, "octo-1021")
-        self.assertEqual(check(made), {"reports": 2, "writes": 1})
+        done = check(made)
+        self.assertEqual((done["feature reports"], done["writes"]), (2, 2 + 1 + 4), "the walk's, the save command, four kinds of packet")
+        names = (made / "feature-08.bin").read_bytes()
+        self.assertEqual([names[at:at + 24].rstrip(b"\0") for at in (3, 27, 51)], [b"Name1", b"", b"Name3"])
+        self.assertTrue(checksum_ok(names))
         for path in made.iterdir():
-            self.assertNotIn(b"10000-00007", path.read_bytes())
-            self.assertNotIn("10000-00007".encode("utf-16-le"), path.read_bytes())
+            for private in (b"10000-00007", "10000-00007".encode("utf-16-le"), "Zo\u00eb".encode(), "of Zo\u00eb".encode().hex().encode()):
+                self.assertNotIn(private, path.read_bytes(), path.name)
+        self.assertIn('"Pump"', (made / "pages.jsonl").read_text(), "a usual word is nobody's name")
         self.assertTrue(all(status[3:7] == struct.pack(">HH", 10000, 1) for _, status in recorded.statuses(made)))
 
-    def test_a_hidden_name_keeps_the_checksum_valid(self):
-        names = bytearray((self.raw / "feature-08.bin").read_bytes())
-        names[3:10] = b"My Loop"
-        (self.raw / "feature-08.bin").write_bytes(sealed(bytes(names)))
-        made = pack(self.raw, self.root / "out", hide=["My Loop"])
-        self.assertNotIn(b"My Loop", (made / "feature-08.bin").read_bytes())
-        self.assertEqual(check(made)["reports"], 2)
-
-    def test_other_models_are_recorded_and_played_back(self):
-        for key in ("d5next", "leakshield", "highflow"):
-            with self.subTest(key):
-                raw = self.root / key
-                with VirtualUsb(key, 7) as usb:
-                    read(Source(usb), Found(Path("/nowhere"), usb.model.model["pid"], key, Path("/nowhere")), raw, 0.3)
-                made = pack(raw, self.root / "out")
-                self.assertEqual(made.name.partition("-")[0], key)
-                self.assertGreater(len(recorded.statuses(made)), 0)
-
-    def test_a_hidden_name_leaves_no_part_in_the_recorded_changes(self):
-        names = bytearray((self.raw / "feature-08.bin").read_bytes())
-        names[3:27] = b"Terence".ljust(24, b"\0")
-        (self.raw / "feature-08.bin").write_bytes(sealed(bytes(names)))
+    def test_the_pages_lose_every_name_whole_with_and_without_the_names_report(self):
+        names = "GPU", "GPU Smith", "Rad  of Zo\u00eb"
+        self.names(*(text.encode() for text in names))
+        items = [["item", " ".join(text.split()), 1, 2, 3, 4] for text in (*names, "Fan 8")]
+        controls_ = [{"page": "Fans", "of": "GPU Smith", "kind": "text", "section": "", "label": "Name", "from": text, "steps": []}
+                     for text in names]
         (self.raw / "walk.json").write_text(json.dumps({
-            "pages": [{"name": "Fans", "of": "Terence", "rows": [["item", "Terence", 1, 2, 3, 4]]}], "dialogs": [], "controls": [
-                {"page": "Fans", "of": "Terence", "kind": "text", "label": "Name", "from": "Terence",
-                 "steps": [{"to": "Test", "bytes": {"8": [[5, b"rence".hex(), b"st\0\0\0".hex()]]}}]}]}))
-        made = pack(self.raw, self.root / "out", hide=["Terence"])
-        self.assertEqual(check(made)["writes"], 1)
-        for path in made.iterdir():
-            text = path.read_bytes()
-            for part in (b"Terence", b"rence"):
-                self.assertNotIn(part, text)
-                self.assertNotIn(part.hex().encode(), text)
+            "pages": [{"name": "Fans", "rows": [["text", "Source: GPU Smith", 1, 2, 3, 4], *items]}], "dialogs": [], "controls": controls_}))
+        for report in ("read", "refused"):
+            with self.subTest(report):
+                if report == "refused":
+                    (self.raw / "feature-08.bin").unlink()
+                    about = json.loads((self.raw / "read.json").read_text())
+                    about["missing"].append({"what": "feature 0x08", "why": "the device refused it"})
+                    (self.raw / "read.json").write_text(json.dumps(about))
+                made = pack(self.raw, self.out)
+                walked = (made / "pages.jsonl").read_text() + (made / "settings.jsonl").read_text()
+                for private in ("GPU", "Smith", "Rad", "Zo\u00eb"):
+                    self.assertNotIn(private, walked)
+                self.assertIn("Source: Name2", walked)
+                self.assertIn("Fan 8", walked)
+
+    def test_every_model_with_a_status_is_recorded_and_played_back(self):
+        """The models are simulated, some from reports of real ones. See docs/models.md."""
+        keys = [key for key in CATALOG if profile(key)["status"]]
+        with ThreadPoolExecutor(len(keys)) as pool:
+            writes = dict(zip(keys, pool.map(lambda key: record(self.root / key, key, seconds=2.2), keys)))
+        for key in keys:
+            with self.subTest(key):
+                self.assertEqual(writes[key], [], "the recorder only reads")
+                model, made = profile(key), pack(self.root / key, self.out)
+                about = self.about(made)
+                self.assertGreater(check(made)["status reports"], 2)
+                self.assertEqual((about["model"], about["firmware"], about["unit"]), (key, model["firmware"], 1))
+                self.assertEqual(about["settings"], model["settings"][0] if model.get("settings") else None)
+                self.assertEqual(about["status"]["kind"], "feature" if model.get("status_feature") else "input")
+                self.assertEqual(about["serial_offset"], model.get("serial_offset", 3))
+
+    def test_a_recorded_vision_gives_its_own_reports_and_says_what_it_refused(self):
+        record(self.root / "vision", "vision", 7, 1018, 1.2)
+        made = pack(self.root / "vision", self.out)
+        about, first = self.about(made), FIXTURES / "vision-1018"
+        self.assertEqual((about["interface"], about["status"]["id"]), (0, 1))
+        self.assertAlmostEqual(about["status"]["period_ms"], 500, delta=25)
+        self.assertEqual([gap["what"] for gap in about["missing"]], [f"feature 0x{id_:02x}" for id_ in (5, 7, 9, 10)])
+        self.assertEqual((made / "feature-03.bin").read_bytes(), (first / "feature-03.bin").read_bytes())
+        names = (made / "feature-08.bin").read_bytes()
+        self.assertEqual(names[961:3089], bytes(2128), "the pictures behind the names")
+
+    def test_a_display_picture_and_the_save_command_are_not_read(self):
+        asked = []
+        with VirtualUsb("highflow", 7, 1017) as usb:
+            take = usb.read
+            usb.read = lambda *args, **more: args[0] == 0xA1 and asked.append(args[2]) or take(*args, **more)
+            source = Source(usb)
+            source.map[1][3, 2] = 11
+            about = read(source, Found(Path("/nowhere"), 0xF012, "high flow NEXT", Path("/nowhere")), self.root / "flow", 1.2)
+        self.assertEqual(about["missing"], [{"what": "feature 0x02", "why": "save command"}, {"what": "feature 0x0c", "why": "picture"}])
+        self.assertEqual(asked, [0x303, 0x303, 0x308, 0x308])
+        self.assertFalse((self.root / "flow/feature-0c.bin").exists())
+
+    def test_a_display_picture_an_older_recorder_kept_is_left_out(self):
+        (self.raw / "feature-0c.bin").write_bytes(b"\x0c" + bytes(range(256)) * 4)
+        made = pack(self.raw, self.out)
+        self.assertFalse((made / "feature-0c.bin").exists())
+        self.assertIn({"what": "feature 0x0c", "why": "picture"}, self.about(made)["missing"])
+
+    def test_a_second_unit_gets_the_next_number_and_only_the_own_folder_is_replaced(self):
+        other = self.root / "other"
+        record(other, number=8)
+        serials = ["10000-00007", "10000-00008"]
+        (self.out / "octo-1021").mkdir(parents=True)
+        (self.out / "octo-1021/probe.txt").write_text("made by hand")
+        first, second = (pack(raw, self.out, serials=serials) for raw in (self.raw, other))
+        self.assertEqual([(made.name, self.about(made)["unit"]) for made in (first, second)], [("octo-1021-2", 2), ("octo-1021-3", 3)])
+        self.assertEqual([recorded.statuses(made)[0][1][6] for made in (first, second)], [1, 2], "the place in the run")
+        kept = (first / "device.json").read_bytes()
+        settings = (other / "feature-03.bin").read_bytes()
+        (other / "feature-03.bin").write_bytes(sealed(settings[:1500] + b"Cellar" + settings[1506:]))
+        self.assertEqual(pack(other, self.out, hide=["Cellar"], serials=serials), second)
+        self.assertEqual((second / "feature-03.bin").read_bytes()[1500:1506], b"Namexx")
+        self.assertEqual((first / "device.json").read_bytes(), kept)
+        self.assertEqual((self.out / "octo-1021/probe.txt").read_text(), "made by hand")
+        for command_ in (["init", "-q"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "-m", "merged"]):
+            subprocess.run(["git", "-C", self.out, *command_], check=True)
+        with self.assertRaisesRegex(ValueError, "part of the repository"):
+            pack(other, self.out, serials=serials)
+        kept = {path.name: path.read_bytes() for path in second.iterdir()}
+        (other / "walk.json").write_text(json.dumps({"pages": [{"name": "Fans", "rows": []}], "dialogs": [], "controls": []}))
+        for _ in range(2):
+            self.assertEqual(pack(other, self.out, serials=serials), second)
+            now = {path.name: path.read_bytes() for path in second.iterdir()}
+            self.assertEqual(now.keys() - kept.keys(), {"pages.jsonl", "settings.jsonl", "session.json"})
+            self.assertEqual({name: now[name] for name in kept}, kept)
+
+    def test_half_a_serial_in_the_settings_keeps_them_back(self):
+        path = self.raw / "string3.bin"
+        path.write_bytes(string_descriptor("31847-21590"))
+        settings = bytearray((self.raw / "feature-03.bin").read_bytes())
+        settings[900:902] = (21590).to_bytes(2, "big")
+        (self.raw / "feature-03.bin").write_bytes(sealed(settings))
+        made = pack(self.raw, self.out)
+        self.assertFalse((made / "feature-03.bin").exists())
+        self.assertIn({"what": "feature 0x03", "why": "half of a serial number"}, self.about(made)["missing"])
+        self.assertIsNone(self.about(made)["settings"])
 
     def test_a_private_name_the_owner_typed_is_not_packed_until_it_is_hidden(self):
-        clean = (self.raw / "feature-08.bin").read_bytes()
-        for name in ("Ben's loop", "ben@example.org", "Ben".encode("utf-16-le").decode()):
-            with self.subTest(name), mock.patch("getpass.getuser", lambda: "ben"):
-                names = bytearray(clean)
-                names[3:27] = name.encode().ljust(24, b"\0")
-                (self.raw / "feature-08.bin").write_bytes(sealed(bytes(names)))
-                with self.assertRaises(ValueError) as refused:
-                    pack(self.raw, self.root / "out")
-                hide = str(refused.exception).split('"')[1]
-                self.assertNotIn(hide.encode(), (pack(self.raw, self.root / "out", hide=[hide]) / "feature-08.bin").read_bytes())
-
-    def test_a_private_name_in_a_field_the_walk_did_not_use_is_noticed(self):
         rows = [["text", "Device description", 1, 2, 3, 4, {"value": "Ben's loop", "off": True}]]
         (self.raw / "walk.json").write_text(json.dumps({"pages": [{"name": "System", "rows": rows}], "dialogs": [], "controls": []}))
         with mock.patch("getpass.getuser", lambda: "ben"):
             with self.assertRaisesRegex(ValueError, "--hide"):
-                pack(self.raw, self.root / "out")
-            made = pack(self.raw, self.root / "out", hide=["Ben"])
+                pack(self.raw, self.out)
+            made = pack(self.raw, self.out, hide=["Ben"])
         self.assertNotIn("Ben", (made / "pages.jsonl").read_text())
+
+    def test_texts_left_in_the_reports_are_listed_for_the_owner(self):
+        settings = bytearray((self.raw / "feature-03.bin").read_bytes())
+        settings[1500:1520] = "Loop of Zo".encode("utf-16-le")
+        (self.raw / "feature-03.bin").write_bytes(sealed(settings))
+        self.assertTrue(any("Loop of Zo" in text for text in texts(pack(self.raw, self.out))))
 
 
 class SendTest(unittest.TestCase):
@@ -215,12 +319,10 @@ esac
         (root / "gh").chmod(0o755)
         raw, other = local / "f011-1", local / "f011-2"
         for number, place in ((7, raw), (8, other)):
-            with VirtualUsb("octo", number) as usb:
-                read(Source(usb), OCTO, place, 0.3)
+            record(place, number=number)
         (raw / "walk.json").write_text(json.dumps({"pages": [], "dialogs": [], "controls": []}))
-        names = bytearray((raw / "feature-08.bin").read_bytes())
-        names[3:13] = "Jos\u00e9s PC".encode().ljust(10, b"\0")
-        (raw / "feature-08.bin").write_bytes(sealed(bytes(names)))
+        settings = (raw / "feature-03.bin").read_bytes()
+        (raw / "feature-03.bin").write_bytes(sealed(settings[:1500] + "Jos\u00e9s PC".encode() + settings[1509:]))
         (work / "notes.txt").write_text("private")
         subprocess.run(["git", "init", "-q", "--bare", fork], check=True)
         git("init", "-q")
@@ -240,13 +342,13 @@ esac
             page.write_text(page.read_text() + "10000-00007")
             self.assertRaisesRegex(ValueError, "private value", command.send)
         self.assertEqual(out.getvalue().count("the pull request\n"), 2)
-        branch = "devices/octo-1021"
+        branch = "devices/octo-1021-octo-1021-2"
         self.assertEqual(git("log", "--format=%an <%ae> %s", f"{base}..{branch}", at=fork),
-                         "someone <5+someone@users.noreply.github.com> Devices: recordings of OCTO 1021")
+                         "someone <5+someone@users.noreply.github.com> Devices: recordings of OCTO 1021, OCTO 1021")
         self.assertEqual({Path(p).parent.as_posix() for p in git("ls-tree", "-r", "--name-only", branch, at=fork).splitlines()},
-                         {"fixtures/octo-1021"})
+                         {"fixtures/octo-1021", "fixtures/octo-1021-2"})
         self.assertIn("settings.jsonl", git("ls-tree", "-r", "--name-only", branch, at=fork))
-        self.assertNotIn("Jos".encode(), subprocess.run(["git", "-C", fork, "show", f"{branch}:fixtures/octo-1021/feature-08.bin"],
+        self.assertNotIn("Jos".encode(), subprocess.run(["git", "-C", fork, "show", f"{branch}:fixtures/octo-1021/feature-03.bin"],
                                                        check=True, capture_output=True).stdout)
         self.assertEqual(git("rev-parse", "HEAD"), base)
         self.assertEqual(git("diff", "--cached", "--name-only"), "")
@@ -268,44 +370,89 @@ class StopTest(unittest.TestCase):
 
 
 class DevicesTest(unittest.TestCase):
-    def test_a_device_that_cannot_be_finished_does_not_hold_up_the_others(self):
+    """One run with six devices. The recordings are made once and stand in for the two minutes of reading."""
+
+    OWNED = (("octo", "OCTO", 21), ("octo", "OCTO", 22), ("d5next", "D5 NEXT", 23), ("leakshield", "LEAKSHIELD", 24),
+             ("highflow_usb", "high flow USB", 25))
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.first = Path(folder.name)
+        with ThreadPoolExecutor(5) as pool:
+            list(pool.map(lambda owned: record(cls.first / str(owned[2]), owned[0], owned[2], seconds=1.2), cls.OWNED))
+
+    def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        local, walked = Path(folder.name), []
-        names = "VISION", "D5 NEXT", "LEAKSHIELD"
-        owned = [Found(Path(name), n, name, Path("/nowhere"), name) for n, name in enumerate(names)]
+        self.local, self.walked, self.shown = Path(folder.name) / "local/recorder", [], io.StringIO()
+        self.local.mkdir(parents=True)
+        self.root = Path(folder.name)
+        self.owned = [Found(Path(name), profile(key)["pid"], name, Path("/nowhere"), f"{9999 + n}" if n == 25 else f"10000-{n:05}")
+                      for key, name, n in self.OWNED]
+        self.owned.append(Found(Path("VISION"), 0xF00C, "VISION", Path("/nowhere"), "31847-21590"))
 
-        def reads(source, device, place):
-            if device.name == "VISION":
-                raise Stop("no status report")
-            place.mkdir()
-            (place / "read.json").write_text("{}")
+    def reads(self, source, device, place):
+        if device.name == "VISION":
+            raise OSError(5, "Input/output error")
+        shutil.copytree(self.first / str(int(device.serial[-2:]) + 1 if "-" not in device.serial else int(device.serial[-5:])), place)
 
-        def records(device, place, say):
-            walked.append(device.name)
-            if device.name == "D5 NEXT":
-                raise Stop("the pages stay locked")
+    def records(self, device, place, say):
+        self.walked.append(device.name)
+        if device.name == "D5 NEXT":
+            raise Stop("the pages stay locked")
+        if device.name == "LEAKSHIELD":
             raise ConnectionError("the desktop helper closed the connection")
+        (place / "walk.json").write_text(json.dumps({"pages": [], "dialogs": [], "controls": []}))
 
-        with mock.patch.multiple(command, LOCAL=local, STATE=local / "state.json", LOG=local / "log.txt", read=reads,
-                                 devices=lambda: owned, Usb=mock.MagicMock()), \
-                mock.patch.multiple("recorder.guest", missing=list, free_mb=lambda: 10**6, done=lambda name: True), \
-                mock.patch("recorder.bridge.Source"), mock.patch.object(session, "record", records), \
-                contextlib.redirect_stdout(io.StringIO()) as shown, self.assertRaisesRegex(Stop, "^D5 NEXT: the pages stay locked\n\nLEAKSHIELD: the connection to the Windows guest broke"):
-            command.run(mock.Mock(agree=True, hide=[]))
-        self.assertEqual(walked, ["D5 NEXT", "LEAKSHIELD"])
-        self.assertIn("no status report", shown.getvalue())
+    def run_(self, *words):
+        with mock.patch.multiple(command, ROOT=self.root, LOCAL=self.local, STATE=self.local / "state.json", LOG=self.local / "log.txt",
+                                 read=self.reads, devices=lambda: self.owned, Usb=mock.MagicMock()), \
+                mock.patch.multiple("recorder.guest", missing=lambda: self.needs, free_mb=lambda: 10**6, done=lambda name: True), \
+                mock.patch("recorder.bridge.Source"), mock.patch.object(session, "record", self.records), \
+                mock.patch.multiple("signal", signal=mock.DEFAULT), contextlib.redirect_stdout(self.shown):
+            return command.main(list(words))
 
+    needs = ()
 
-class RecordingsTest(unittest.TestCase):
-    def test_every_recording_plays_back(self):
-        for path in FIXTURES.glob("*/device.json"):
-            with self.subTest(path.parent.name):
-                check(path.parent)
-                self.assertGreater(len(recorded.statuses(path.parent)), 0)
-                serial = recorded.RecordedDescriptors(SERIAL, recorded.build(path.parent)).strings
-                raw = (path.parent / "usb-descriptors.bin").read_bytes()
-                self.assertEqual((path.parent / f"string{raw[16]}.bin").read_bytes(), serial[raw[16]])
+    def made(self):
+        return sorted(path.name for path in (self.root / "fixtures").glob("*"))
+
+    def test_a_device_that_cannot_be_finished_does_not_hold_up_the_others(self):
+        self.assertEqual(self.run_("--agree"), 3)
+        self.assertEqual(self.walked, ["OCTO", "D5 NEXT", "LEAKSHIELD", "high flow USB"])
+        self.assertEqual(self.made(), ["highflow_usb-1012", "octo-1021", "octo-1021-2"])
+        stopped = json.loads((self.local / "state.json").read_text())["stopped"]
+        for reason in ("VISION: [Errno 5]", "D5 NEXT: the pages stay locked", "LEAKSHIELD: the connection to the Windows guest broke"):
+            self.assertIn(reason, stopped)
+        self.assertEqual(self.run_("pack"), 0, "the recordings without pages help too")
+        self.assertEqual(self.made(), ["d5next-1019", "highflow_usb-1012", "leakshield-1018", "octo-1021", "octo-1021-2"])
+
+    def test_without_the_virtual_machine_only_the_devices_are_needed(self):
+        self.needs = ["QEMU for x86-64 with qemu-img"]
+        self.owned[-1] = replace(self.owned[-1], serial="1234567890")
+        self.assertEqual(self.run_("--no-vm"), 3)
+        terms = json.loads((self.local / "state.json").read_text())["stopped"]
+        self.assertIn("--no-vm --agree", terms)
+        self.assertNotIn("Windows", terms)
+        self.assertEqual(self.run_("--no-vm", "--agree"), 3)
+        self.assertEqual(self.walked, [])
+        self.assertEqual(self.made(), ["d5next-1019", "highflow_usb-1012", "leakshield-1018", "octo-1021", "octo-1021-2"])
+        for folder in (self.root / "fixtures").iterdir():
+            self.assertFalse((folder / "pages.jsonl").exists())
+            check(folder)
+        self.assertEqual(self.run_(), 3, "Windows has terms of its own")
+        self.assertIn("Windows 11", json.loads((self.local / "state.json").read_text())["stopped"])
+
+    def test_the_serial_of_a_device_that_was_not_read_is_masked_in_the_others(self):
+        place = self.first / "23/feature-03.bin"
+        whole = place.read_bytes()
+        self.addCleanup(place.write_bytes, whole)
+        place.write_bytes(sealed(whole[:200] + struct.pack("<HH", 31847, 21590) + whole[204:]))
+        self.run_("--no-vm", "--agree")
+        made = (self.root / "fixtures/d5next-1019/feature-03.bin").read_bytes()
+        self.assertEqual(struct.unpack_from("<HH", made, 200), (10000, 6))
 
 
 class WalkTest(unittest.TestCase):

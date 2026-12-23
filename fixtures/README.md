@@ -1,0 +1,91 @@
+# Recorded devices
+
+Each folder with a `device.json` is a copy of one real unit. [Record your device](../docs/recording.md)
+shows how one is made. `octo-1021/` and `golden/` are older and made by hand.
+
+```sh
+python3 -m virtual_devices serve octo:1020 vision:1018   # play them, into a virtual machine only
+python3 -m virtual_devices check fixtures/octo-1020      # compare every answer with the files
+```
+
+A folder is called `<model>-<firmware>`, and `<model>-<firmware>-<unit>` from the second unit on.
+`serve octo:1020:2` plays the second one. The player reads model, firmware and unit from
+`device.json`, not from the folder's name.
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `device.json` | What the player needs to know, and what was replaced or left out |
+| `usb-descriptors.bin` | The device descriptor, then the configuration |
+| `string<n>.bin`, `bos.bin`, `msos20.bin`, `hid-report-descriptor-<n>.bin` | The other descriptors, if the device has them |
+| `feature-<id>.bin` | A feature report as read, the ID in hex |
+| `status.jsonl` | The reports the device sent, or its answers when asked for the status |
+| `reactions.jsonl` | What it did after test writes. No folder has one yet |
+| `pages.jsonl`, `settings.jsonl`, `session.json` | What the Windows software showed and wrote |
+
+Every offset counts from the report ID.
+
+## device.json
+
+Format 1 has only the keys marked 1. The player works the others out from the model and the
+recorded reports. New folders are format 2 and have all of them.
+
+| Key | Format | Meaning |
+|---|---|---|
+| `name`, `product` | 1 | USB product name and product ID |
+| `firmware`, `firmware_offset` | 1 | The number, and where the status carries it. Null if unknown |
+| `interface`, `reports` | 1 | The interface with the device's own reports. For each interface `[kind, id, length]`, kind 1 input, 2 output, 3 feature |
+| `serial_offset` | 1 | Where the status carries the serial number |
+| `save_kind`, `software`, `recorded`, `statuses` | 1 | `output` or `feature`, version of the Windows software, date, number of status reports |
+| `format`, `model`, `unit` | 2 | `2`, a key from `python3 -m virtual_devices list`, and the unit from 1 |
+| `serial_size`, `byteorder` | 2 | Two or four bytes, `big` or `little` |
+| `status` | 2 | `kind` is `input` if it comes by itself, `feature` if it must be asked for. `id`. `period_ms` is the median time between two |
+| `settings`, `names` | 2 | Their feature report IDs, or null |
+| `save` | 2 | `kind` and `data` of the save command, or null |
+| `checksum` | 2 | `crc16_usb` if the recorded settings have a valid one, else `none` |
+| `counters` | 2 | Fields that count on by themselves: `offset`, `size`, and the `step_ms` of one step |
+| `packets` | 2 | Packets the model is known to accept: `kind` is `bulk` or `output`, `id`, `length` |
+| `changed` | 2 | Each place that was replaced or blanked. `why` is `serial`, `key`, `name`, `picture` or `unexplained` |
+| `missing` | 2 | What was not read or left out, and why |
+| `made_with` | 2 | The program that made the folder |
+
+## status.jsonl
+
+One line for each report: `[ms, what]`, or `[ms, what, id]` for a report other than the status.
+`what` is the whole report as hex, or the runs `[[offset, hex], …]` that changed since the last
+line with the same ID.
+
+## reactions.jsonl
+
+The first line is `{"reactions": 1, "collector": "<version>", "recorded": "<date>"}`. Then comes one line
+for each write, in the order they were sent. `virtual_devices/reactions.py` reads and writes the
+file, and `check` proves its form. The player does not answer from it yet.
+
+| Key | Meaning |
+|---|---|
+| `test`, `step`, `at` | Name of the test, step, and ms since the first write |
+| `write` | A feature report as `{"kind": "feature", "id", "runs": [[offset, old, new], …]}` against `feature-<id>.bin`, without the checksum. Anything else whole, as `{"kind": "bulk" or "output", "id", "data"}` |
+| `answer`, `took` | `ok`, `refused` or `none`, and the ms until it came |
+| `read` | `same`, `none` if it was not read back, or `[[offset, written, read], …]` where the device kept something else |
+| `status` | `[ms since the write, what]` as in `status.jsonl`. Only the first one of the file is whole |
+
+## Setups
+
+A file `setups/<folder>+<folder>.json` names the devices of one person, so that
+`serve --setup <name>` starts them together. The player reads only the folders. The rest is what
+the person said.
+
+| Key | Meaning |
+|---|---|
+| `format`, `recorded`, `collector`, `system` | `1`, date, version, `linux` or `windows` |
+| `devices` | For each device `folder`, and if answered `outputs` (`fan`, `pump`, `empty` or `unsure` for each) and `said` (`display`, `light`, `sensors`, `flow`, `strips`, `signal`) |
+| `aquabus` | `{"from", "to", "said"}`, counting `devices` from 0 |
+
+## Private data
+
+No real serial number or device key is in a folder. Serial numbers are `10000-00001`,
+`10000-00002` and so on, or `10000`, `10001` for a device with one word.
+In format 2 the names of fans, sensors and profiles are replaced and pictures left out. The three
+folders of format 1 still have the names and pictures of their owner's devices.
+[The test vectors](../tests/vectors/mask.json) state the rules.

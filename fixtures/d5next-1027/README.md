@@ -1,13 +1,13 @@
 # D5 NEXT, firmware 1027
 
 **Seen** on a real device on 2026-12-23, recorded with `python3 -m recorder`.
-The serial number is replaced by `10000-00001`.
+The serial number is replaced by `10000-00001`. Names of fans, sensors and profiles are replaced by `Name1` and so on.
 
 | File | What it holds |
 |---|---|
-| `device.json` | Product ID, firmware, report sizes |
+| `device.json` | Model, firmware, unit, report sizes and places, and what was replaced or left out |
 | `usb-descriptors.bin`, `hid-report-descriptor-*.bin`, `string*.bin`, `bos.bin`, `msos20.bin` | What the device told the USB host |
-| `feature-*.bin` | Its settings, names and display reports, as read |
+| `feature-*.bin` | Its settings, names and other feature reports, as read |
 | `status.jsonl` | 121 status reports: the first whole, then the bytes that changed |
 | `pages.jsonl` | The Windows software's pages and dialogs. A line `{"page": …}` starts a layout: `of` is the entry chosen in its list, `after` the button pressed before. Then one line per thing: kind, text, x, y, width, height, state |
 | `settings.jsonl` | What each control does: the bytes it changed, its limits, what it shows or hides |
@@ -18,3 +18,9 @@ Pages left unfinished: none.
 Windows software: X.96.
 
 The writes in `settings.jsonl` went to a copy in the recorder. How the device reacts to them is **open**.
+
+Not in this folder:
+
+- feature 0x0c: picture
+
+Repacked from the serial-masked recording in [#15](https://github.com/sknowledge1/virtual_devices/pull/15).

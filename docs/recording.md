@@ -1,11 +1,20 @@
 # Record your device
 
 This page shows how to make a virtual copy of an Aqua Computer device you own, and how to send it here as a pull request.
-You need Linux, the device on USB, and one to three hours in which the computer mostly works alone.
+You need Linux and the device on USB. Choose one of two ways:
+
+| Command | What you get | What it takes |
+|---|---|---|
+| `python3 -m recorder --no-vm` | What the device says about itself | About two minutes for each device. No virtual machine, no Windows |
+| `python3 -m recorder` | The same, and every page of the Windows software with what each control writes | One to three hours in which the computer mostly works alone, and [the things below](#what-it-needs) |
+
+You can start with the first and run the second later, as long as you keep the folder `local/`. If your
+recording was merged in between, only the pages are added to it.
 
 ## What it does
 
-One command does everything it can by itself and stops when it needs you:
+One command does everything it can by itself and stops when it needs you. Add `--no-vm` each time
+for the short way, which leaves out steps 3 and 4:
 
 ```sh
 git clone https://github.com/sknowledge1/virtual_devices
@@ -20,9 +29,10 @@ Run the same command again after each stop. It goes on where it was.
 3. It installs Windows in a virtual machine, once.
 4. For each device it installs the maker's software in a fresh copy of that Windows, opens every page and uses every control once.
 5. It writes `fixtures/<model>-<firmware>/`, plays the files back as a virtual device and compares them.
+   If that folder exists, yours gets the next number, such as `octo-1020-2`. No existing folder is replaced.
 6. It stops. Nothing is public yet. Look at the files, then `python3 -m recorder send` opens the pull request with your GitHub login.
 
-Two devices of one model with the same firmware count as one.
+Two devices of one model with the same firmware get a folder each, but only one goes through the pages.
 
 ## Your device is only read
 
@@ -31,6 +41,8 @@ It keeps everything the Windows software writes in its own memory and shows it t
 So the pages work as usual, while the pump, the fans and every alarm stay as you set them.
 `recorder/usbfs.py` has no call that writes to a device, and the bridge asks it only for descriptors and
 the reports the device lists. Tests check both.
+While it reads a device it leaves out a report that is a save command. A device that sends no status by
+itself, such as an aquastream XT, is asked for it once a second.
 However the recorder ends, a small helper process gives the device back to Linux.
 
 - The recorder never clicks a firmware update or a factory reset.
@@ -38,6 +50,8 @@ However the recorder ends, a small helper process gives the device back to Linux
 - A LEAKSHIELD can press keys to shut the computer down. While it is recorded, those keys reach the virtual machine and not your computer. Stay near it.
 
 ## What it needs
+
+With `--no-vm` it needs only Python 3.11 and the device. The rest is for the pages:
 
 - An x86-64 computer with virtualization, 6 GB of free memory and 45 GB of disk space
 - QEMU with its usb-redir device, UEFI firmware for QEMU, `xorriso` and the `ssh` client
@@ -53,18 +67,28 @@ Both work only inside the virtual machine. The software registers the device wit
 
 ## What becomes public
 
-Only the files in `fixtures/<model>-<firmware>/`. Each folder has a README that lists them.
-Serial numbers become `10000-00001`. Names you gave to sensors or fans stay in unless you hide them:
+Only the files in `fixtures/<model>-<firmware>/`. Each folder has a README that lists them, and
+[Recorded devices](../fixtures/README.md) explains them.
+
+- Serial numbers of all connected devices become `10000-00001`, `10000-00002` and so on.
+- Names you gave to fans, sensors and profiles become `Name1`, `Name2` and so on. In the pages a usual word such as `Pump` or `Fan 1` stays.
+- Pictures on a display are left out.
+- A report that holds half of a serial number is left out.
+- It stops if your user name, your computer's name, your home folder or a mail address is still in a file.
+- `device.json` lists each place that was replaced and what is missing.
+
+Nobody knows yet what every byte means. `local/recorder/names.txt` lists the texts that are still in the
+files. It finds words of three letters or more in Latin, Greek and Cyrillic script. Hide one with:
 
 ```sh
-python3 -m recorder pack --hide "GPU of my name"
+python3 -m recorder pack --hide "that text"
 ```
 
-`local/recorder/names.txt` lists the names it found. Pictures of the screen, the raw reports and the
-virtual machine stay in `local/`, which git ignores.
-Delete that folder when the pull request is merged.
+The raw reports, pictures of the screen and the virtual machine stay in `local/`, which git ignores.
+Delete that folder when the pull request is merged and you do not want to add the pages later. Without
+it the recorder does not know your unit again and makes a second folder for it.
 
-`send` needs GitHub's `gh`, logged in. It makes your fork, one commit with only these folders, and the pull request.
+`send` needs `git` and GitHub's `gh`, logged in. It makes your fork, one commit with only these folders, and the pull request.
 Your own branches stay as they are. After another `pack --hide`, run `send` again to replace the commit.
 A name that was already public may stay readable on GitHub, so look before the first `send`.
 
@@ -72,6 +96,7 @@ A name that was already public may stay readable on GitHub, so look before the f
 
 Give it this page. These rules keep it cheap and safe:
 
+- Ask the person which of the two ways they want.
 - Run `python3 -m recorder` in the background. It ends by itself when it is done or needs a person, and prints about 20 lines in all. If your tool tells you when a command ends, do not look before. Else run `python3 -m recorder status` every 15 minutes at most.
 - When it stops, do what it says and run it again. Show the person the points to agree to, and wait for their answer before `--agree`.
 - Leave commands with `sudo` to the person.
@@ -82,13 +107,14 @@ Give it this page. These rules keep it cheap and safe:
 
 ## If it stops for good
 
-A device that cannot be finished does not hold up the others.
+A device that cannot be finished does not hold up the others. They get their folders, and it says what is left.
 
 | What it says | What to do |
 |---|---|
 | Another program uses the device | Close Coldplate, liquidctl or other fan programs |
 | The pages stay locked | The maker's update service for that device may have ended. Say so on the issue. `python3 -m recorder pack` makes the files without the pages, and they are useful too |
 | A device sends no status report | The recorder leaves it out. Say so on the issue |
+| A folder already holds this recording and is part of the repository | Nothing. Your pull request was merged |
 | Pages were left unfinished | Run it once more. It tries only those pages, then goes on without them |
 
 `python3 -m recorder stop` stops the virtual machine. `python3 -m recorder pack` makes the public files from what is there.
