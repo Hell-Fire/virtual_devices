@@ -22,3 +22,6 @@ The writes in `settings.jsonl` went to a copy in the recorder. How the device re
 Not in this folder:
 
 - feature 0x0c: picture
+
+Probably the same device as [unit 1](../d5next-1027/), read again a day later. This is **assumed**: the settings are
+identical, and the starts and the operating time count on from there.
